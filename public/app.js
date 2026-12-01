@@ -271,7 +271,7 @@
   }
   function vacio() {
     return '<section class="card"><h2>Empiece por su primer inmueble</h2><p>Añada el piso, local o garaje que tiene alquilado y la app llevará la cuenta de cada mes.</p>' +
-      (can('inmuebles') ? '<button class="btn primary" data-act="tab" data-tab="pisos">Ir a Inmuebles</button>' : '') + '</section>';
+      (can('inmuebles') ? '<button class="btn primary" data-act="ir" data-screen="form-piso">+ Añadir un inmueble</button>' : '') + '</section>';
   }
   function rango() {
     var h = hoy();
@@ -542,9 +542,10 @@
       (pl.maxProperties == null ? ps.length + (ps.length === 1 ? ' inmueble' : ' inmuebles')
         : ps.length + ' de ' + pl.maxProperties + (pl.customLimit ? ' permitidos' : ' con el plan ' + esc(pl.name))) + '</p></header>';
     if (!ps.length) return h + vacio();
-    return h + '<div class="list">' + ps.map(function (p) {
-      return fila(p, esc(p.tenant) + ' · día ' + p.dueDay + (p.alias ? '<br>' + esc(p.address) : ''), p.cur && p.cur.rent != null ? eur(p.cur.rent) : '');
-    }).join('') + '</div>' + (can('inmuebles') ? '<button class="btn primary" data-act="ir" data-screen="form-piso">+ Añadir un inmueble</button>' : '');
+    return h + (can('inmuebles') ? '<button class="btn primary" data-act="ir" data-screen="form-piso">+ Añadir un inmueble</button>' : '') +
+      '<div class="list">' + ps.map(function (p) {
+        return fila(p, esc(p.tenant) + ' · día ' + p.dueDay + (p.alias ? '<br>' + esc(p.address) : ''), p.cur && p.cur.rent != null ? eur(p.cur.rent) : '');
+      }).join('') + '</div>';
   }
   function camposContrato(c, nuevo) {
     function val(k) { return c && c[k] != null ? ' value="' + esc(c[k]) + '"' : ''; }
