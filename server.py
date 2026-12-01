@@ -19,6 +19,8 @@ import threading
 import time
 import traceback
 import unicodedata
+import zipfile
+import io
 import urllib.error
 import urllib.request
 from datetime import date, timedelta
@@ -26,7 +28,7 @@ from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 
@@ -272,12 +274,24 @@ def init_db():
                             ("contracts", "tenant_nif", "TEXT NOT NULL DEFAULT ''"), ("contracts", "tenant_address", "TEXT NOT NULL DEFAULT ''"),
                             ("contracts", "auto_invoice", "INTEGER NOT NULL DEFAULT 0"), ("contracts", "invoice_day", "INTEGER NOT NULL DEFAULT 1"),
                             ("users", "fiscal_name", "TEXT NOT NULL DEFAULT ''"), ("users", "fiscal_nif", "TEXT NOT NULL DEFAULT ''"),
-                            ("users", "fiscal_address", "TEXT NOT NULL DEFAULT ''"), ("users", "invoice_series", "TEXT NOT NULL DEFAULT 'A'")):
+                            ("users", "fiscal_address", "TEXT NOT NULL DEFAULT ''"), ("users", "invoice_series", "TEXT NOT NULL DEFAULT 'A'"),
+                            ("contracts", "count_from", "TEXT"), ("users", "taxes_enabled", "INTEGER NOT NULL DEFAULT 0"),
+                            ("users", "fiscal_street", "TEXT NOT NULL DEFAULT ''"),
+                            ("users", "fiscal_number", "TEXT NOT NULL DEFAULT ''"),
+                            ("users", "fiscal_zip", "TEXT NOT NULL DEFAULT ''"),
+                            ("users", "fiscal_town", "TEXT NOT NULL DEFAULT ''"),
+                            ("users", "fiscal_city", "TEXT NOT NULL DEFAULT ''"),
+                            ("users", "fiscal_province", "TEXT NOT NULL DEFAULT ''"),
+                            ("users", "fiscal_phone", "TEXT NOT NULL DEFAULT ''"),
+                            ("users", "fiscal_email", "TEXT NOT NULL DEFAULT ''"),
+                            ("users", "fiscal_iban", "TEXT NOT NULL DEFAULT ''")):
         if col not in [c["name"] for c in con.execute(f"PRAGMA table_info({table})")]:
             con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
             if (table, col) == ("users", "activated_at"):
                 # Las cuentas que ya existían antes de pedir activación por correo quedan activadas.
                 con.execute("UPDATE users SET activated_at=created_at")
+            if (table, col) == ("users", "fiscal_street"):
+                con.execute("UPDATE users SET fiscal_street=fiscal_address")
             if (table, col) == ("users", "email"):
                 con.execute("UPDATE users SET email=phone WHERE phone LIKE '%@%'")
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email<>''")
@@ -492,6 +506,31 @@ def invoice_ref(inv):
     return f"{inv['year']}-{inv['series']}-{inv['number']:04d}"
 
 
+FISCAL = ("street", "number", "zip", "town", "city", "province", "phone", "email", "iban")
+
+
+def owner_address(o):
+    """Líneas de la dirección fiscal del propietario a partir de los campos separados."""
+    l1 = ", ".join(x for x in [o["fiscal_street"], o["fiscal_number"]] if x)
+    lugar = o["fiscal_town"] + (f" ({o['fiscal_city']})" if o["fiscal_city"] and o["fiscal_city"] != o["fiscal_town"] else "")
+    l2 = " ".join(x for x in [o["fiscal_zip"], lugar] if x)
+    l3 = o["fiscal_province"] if o["fiscal_province"] and o["fiscal_province"] not in (o["fiscal_town"], o["fiscal_city"]) else ""
+    l4 = " · ".join(x for x in [o["fiscal_phone"], o["fiscal_email"]] if x)
+    return [x for x in (l1, l2, l3, l4) if x]
+
+
+def iban_ok(iban):
+    """Comprueba el dígito de control de un IBAN (norma ISO 13616)."""
+    if not re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9]{10,30}", iban):
+        return False
+    n = "".join(str(int(ch, 36)) for ch in iban[4:] + iban[:4])
+    return int(n) % 97 == 1
+
+
+def iban_fmt(iban):
+    return " ".join(iban[i:i + 4] for i in range(0, len(iban), 4))
+
+
 def invoice_pdf(inv, owner, c, prop, days):
     """PDF de la factura de alquiler."""
     d = PdfDoc()
@@ -502,7 +541,7 @@ def invoice_pdf(inv, owner, c, prop, days):
     d.line(60, 755, 535, 755, 1)
     d.text(60, 735, "EMISOR (ARRENDADOR)", 9, True)
     d.text(300, 735, "DESTINATARIO (ARRENDATARIO)", 9, True)
-    izq = [owner["fiscal_name"], "NIF: " + owner["fiscal_nif"]] + [x for x in [owner["fiscal_address"]] if x]
+    izq = [owner["fiscal_name"], "NIF: " + owner["fiscal_nif"]] + owner_address(owner)
     der = [c["tenant"], "NIF: " + (c["tenant_nif"] or "—"), c["tenant_address"] or prop["address"]]
     for i, t in enumerate(izq):
         d.text(60, 718 - i * 15, t[:48], 10)
@@ -527,6 +566,8 @@ def invoice_pdf(inv, owner, c, prop, days):
     for i, (k, v, bold) in enumerate(filas):
         d.text(330, y - i * 18, k, 11 if bold else 10, bold)
         d.text(535, y - i * 18, v, 11 if bold else 10, bold, right=True)
+    if owner["fiscal_iban"]:
+        d.text(60, 150, "Forma de pago: transferencia bancaria a la cuenta " + iban_fmt(owner["fiscal_iban"]), 9)
     if not inv["iva"]:
         d.text(60, 120, "Operación exenta de IVA: arrendamiento de vivienda (art. 20.Uno.23º de la Ley 37/1992 del IVA).", 8)
     return d.bytes()
@@ -848,6 +889,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/healthz":
                 return self.send_bytes(200, b"ok", "text/plain")
+            if path == "/api/taxes/zip" and self.command == "GET":
+                return self.taxes_zip()
             if path.startswith("/api/"):
                 con = db()
                 try:
@@ -920,8 +963,12 @@ class Handler(BaseHTTPRequestHandler):
             con.execute("UPDATE users SET last_seen=? WHERE id=?", (today, row["id"]))
         return row
 
+    def query(self):
+        return {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+
     def cartera(self, con, user):
-        raw = (self.headers.get("X-Cartera") or "").strip()
+        # Las descargas (enlaces normales) no pueden mandar cabeceras: la cartera va en la dirección.
+        raw = (self.headers.get("X-Cartera") or self.query().get("cartera") or "").strip()
         owner_id = int(raw) if raw.isdigit() else user["id"]
         row = None
         if owner_id != user["id"]:
@@ -971,8 +1018,18 @@ class Handler(BaseHTTPRequestHandler):
         if r == "me" and seg[1:] == ["fiscal"] and m == "PUT":
             series = re.sub(r"[^A-Z0-9]", "", text(data, "series", 6).upper()) or "A"
             nif = re.sub(r"[\s.-]", "", text(data, "nif", 20)).upper()
-            con.execute("UPDATE users SET fiscal_name=?, fiscal_nif=?, fiscal_address=?, invoice_series=? WHERE id=?",
-                        (text(data, "name", 100), nif, text(data, "address", 160), series, user["id"]))
+            f = {"street": text(data, "street", 120), "number": text(data, "number", 20), "zip": text(data, "zip", 10),
+                 "town": text(data, "town", 80), "city": text(data, "city", 80), "province": text(data, "province", 60),
+                 "phone": text(data, "phone", 30), "email": text(data, "email", 120).lower(),
+                 "iban": re.sub(r"[^A-Z0-9]", "", text(data, "iban", 50).upper())}
+            if f["zip"] and not re.fullmatch(r"\d{5}", f["zip"]):
+                raise ApiError(400, "El código postal debe tener 5 números.")
+            if f["email"] and not re.fullmatch(EMAIL_RE, f["email"]):
+                raise ApiError(400, "Revise el correo.")
+            if f["iban"] and not iban_ok(f["iban"]):
+                raise ApiError(400, "Ese número de cuenta (IBAN) no es correcto. Revíselo: debe empezar por ES y tener 24 caracteres.")
+            con.execute("UPDATE users SET fiscal_name=?, fiscal_nif=?, invoice_series=?, " + ", ".join(f"fiscal_{k}=?" for k in f) + " WHERE id=?",
+                        (text(data, "name", 100), nif, series) + tuple(f.values()) + (user["id"],))
             return None
         if r == "me" and seg[1:] == ["prefs"] and m == "PUT":
             try:
@@ -1042,9 +1099,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.delete_contract(con, c)
             if m == "POST" and seg[2:] == ["ipc"]:
                 return self.set_ipc(con, c, data)
+            if m == "POST" and seg[2:] == ["end"]:
+                return self.end_contract(con, c, data)
             if m == "DELETE" and seg[2:] == ["ipc"]:
                 con.execute("DELETE FROM rents WHERE contract_id=? AND from_ym>? AND pct IS NOT NULL", (cid, cur_ym()))
                 return None
+
+        if r == "taxes" and m == "GET":
+            return self.taxes_data(con, owner_id, lv, self.query())
 
         if r == "rent-invoices":
             self.need_edit(lv, "pagos")
@@ -1419,7 +1481,8 @@ class Handler(BaseHTTPRequestHandler):
                 "nextRaise": {"pct": nxt["pct"], "fromYm": nxt["from_ym"], "rent": nxt["rent"] / 100} if nxt and show_rent else None,
                 "agreements": ags.get(c["id"], []),
                 "months": [self.month_json(c, rr, ym, due_days[c["property_id"]], overrides, pays, covered)
-                           for ym in range(max(s, now - MONTHS_BACK, from_ym), last + 1)] if show_pay else []})
+                           for ym in range(max(s, now - MONTHS_BACK, from_ym, ym_of(c["count_from"]) if c["count_from"] else 0), last + 1)]
+                if show_pay else []})
         props = [{"id": p["id"], "alias": p["alias"], "address": p["address"], "dueDay": p["due_day"],
                   "utilities": bool(p["utilities"]), "contracts": contracts.get(p["id"], [])}
                  for p in con.execute("SELECT * FROM properties WHERE owner_id=? AND archived=0 ORDER BY id", (owner_id,))]
@@ -1438,10 +1501,10 @@ class Handler(BaseHTTPRequestHandler):
         out = {"user": user_json(user), "today": today,
                "cartera": {"ownerId": owner_id, "ownerName": owner["name"], "role": role, "perms": lv},
                "carteras": carteras, "plan": owner_plan(con, owner_id), "properties": props,
-               "utilities": utilities, "mailReady": smtp_ready(smtp_config(con)), "aiReady": ai_ready(ai_config(con)), "publicUrl": PUBLIC_URL, "helpers": [], "invites": []}
+               "utilities": utilities, "taxes": bool(owner["taxes_enabled"]), "mailReady": smtp_ready(smtp_config(con)), "aiReady": ai_ready(ai_config(con)), "publicUrl": PUBLIC_URL, "helpers": [], "invites": []}
         if role == "owner":
-            out["fiscal"] = {"name": owner["fiscal_name"], "nif": owner["fiscal_nif"], "address": owner["fiscal_address"],
-                             "series": owner["invoice_series"] or "A"}
+            out["fiscal"] = dict({"name": owner["fiscal_name"], "nif": owner["fiscal_nif"], "series": owner["invoice_series"] or "A"},
+                                 **{k: owner["fiscal_" + k] for k in FISCAL})
             out["helpers"] = [{"userId": h["user_id"], "name": h["name"], "email": h["email"], "perms": member_perms(h)}
                               for h in con.execute(
                                   "SELECT m.user_id, m.role, m.perms, u.name, u.email FROM members m JOIN users u ON u.id=m.user_id "
@@ -1465,7 +1528,7 @@ class Handler(BaseHTTPRequestHandler):
                 "tax": {"base": tx[0] / 100, "iva": tx[1] / 100, "irpf": tx[2] / 100} if tx else None}
 
     def save_property(self, con, owner_id, prop, data):
-        alias = text(data, "alias", 40)
+        alias = text(data, "alias", 100)
         address = text(data, "address", 120, "Escriba la dirección.")
         utilities = 1 if data.get("utilities") else 0
         if "suministros" in disabled_set(con.execute("SELECT disabled FROM users WHERE id=?", (owner_id,)).fetchone()):
@@ -1550,10 +1613,44 @@ class Handler(BaseHTTPRequestHandler):
                           "iva_pct, irpf_pct, tenant_nif, tenant_address, auto_invoice, invoice_day) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                           (pid, tenant, phone, email, start, end, date.today().isoformat()) + fiscal)
         con.execute("INSERT INTO rents(contract_id, from_ym, rent) VALUES(?,?,?)", (cur.lastrowid, ym_of(start), rent))
+        self.past_months(con, cur.lastrowid, data.get("pastMode") or "pendientes")
         if str(data.get("ipcPct") or "").strip():
             new = con.execute("SELECT * FROM contracts WHERE id=?", (cur.lastrowid,)).fetchone()
             self.set_ipc(con, new, {"pct": data.get("ipcPct"), "date": data.get("ipcDate")})
         return {"id": cur.lastrowid}
+
+    def past_months(self, con, cid, mode):
+        """Meses anteriores al actual de un inquilino que se da de alta tarde: pendientes (por defecto), ya cobrados, o no se generan."""
+        if mode not in ("pendientes", "cobrados", "no"):
+            raise ApiError(400, "Elija qué hacer con los meses ya vencidos.")
+        now = cur_ym()
+        c = con.execute("SELECT * FROM contracts WHERE id=?", (cid,)).fetchone()
+        if ym_of(c["start_date"]) >= now or mode == "pendientes":
+            return
+        if mode == "no":
+            con.execute("UPDATE contracts SET count_from=? WHERE id=?", (ym_first(now), cid))
+            return
+        today = date.today().isoformat()
+        for ym in range(max(self.from_ym(con, c), now - MONTHS_BACK), now):
+            amount, _, due = self.month_amount(con, c, ym)
+            con.execute("INSERT INTO rent_receipts(contract_id, ym, paid_on, amount, method, created_at) VALUES(?,?,?,?,'',?)",
+                        (cid, ym, f"{ym // 12:04d}-{ym % 12 + 1:02d}-{due:02d}", amount, today))
+
+    def end_contract(self, con, c, data):
+        """Finaliza el contrato de un inquilino en una fecha. Lo que deba hasta entonces se conserva."""
+        end = day(data, "endDate", "Escriba la fecha en que termina el contrato.")
+        if end < c["start_date"]:
+            raise ApiError(400, "La fecha de fin no puede ser anterior al inicio del contrato.")
+        nxt = con.execute("SELECT * FROM contracts WHERE property_id=? AND id<>? AND start_date>? ORDER BY start_date LIMIT 1",
+                          (c["property_id"], c["id"], c["start_date"])).fetchone()
+        if nxt and end >= nxt["start_date"]:
+            raise ApiError(400, f"Esa fecha se pisa con la entrada de {nxt['tenant']} ({nxt['start_date']}).")
+        if con.execute("SELECT 1 FROM rent_receipts WHERE contract_id=? AND ym>?", (c["id"], ym_of(end))).fetchone():
+            raise ApiError(400, "Hay cobros anotados de meses posteriores a esa fecha. Quítelos antes en el historial.")
+        if con.execute("SELECT 1 FROM rent_invoices WHERE contract_id=? AND ym>?", (c["id"], ym_of(end))).fetchone():
+            raise ApiError(400, "Hay facturas emitidas de meses posteriores a esa fecha.")
+        con.execute("UPDATE contracts SET end_date=?, auto_invoice=0 WHERE id=?", (end, c["id"]))
+        return None
 
     def delete_contract(self, con, c):
         if (con.execute("SELECT 1 FROM rent_receipts WHERE contract_id=?", (c["id"],)).fetchone()
@@ -1589,7 +1686,8 @@ class Handler(BaseHTTPRequestHandler):
     def from_ym(con, c):
         """Primer mes que cuenta para este contrato según la fecha «contar desde» de su propietario."""
         r = con.execute("SELECT u.count_from FROM users u JOIN properties p ON p.owner_id=u.id WHERE p.id=?", (c["property_id"],)).fetchone()
-        return max(ym_of(c["start_date"]), ym_of(r["count_from"]) if r and r["count_from"] else 0)
+        return max(ym_of(c["start_date"]), ym_of(r["count_from"]) if r and r["count_from"] else 0,
+                   ym_of(c["count_from"]) if c["count_from"] else 0)
 
     def contract_ym(self, c, data, con=None):
         try:
@@ -1725,6 +1823,85 @@ class Handler(BaseHTTPRequestHandler):
             "INSERT INTO utilities(property_id, contract_id, kind, label, amount, bill_date, file, created_at) VALUES(?,?,?,?,?,?,?,?)",
             (pid, c["id"], kind, label, amount, bill_date, name, date.today().isoformat()))
         return {"id": cur.lastrowid}
+
+    def taxes_data(self, con, owner_id, lv, q):
+        """Facturas de alquiler (ventas) y de suministros de un periodo, para los impuestos."""
+        if lv["pagos"] < 1:
+            raise ApiError(403, "No tiene permiso para ver este apartado.")
+        if not con.execute("SELECT taxes_enabled FROM users WHERE id=?", (owner_id,)).fetchone()[0]:
+            raise ApiError(403, "El apartado Impuestos no está activado en esta cuenta.")
+        try:
+            year = int(q.get("year") or date.today().year)
+            tri = int(q.get("q") or 0)
+        except ValueError:
+            raise ApiError(400, "Periodo no válido.")
+        if not (2000 <= year <= 2100 and 0 <= tri <= 4):
+            raise ApiError(400, "Periodo no válido.")
+        a = date(year, 1 if not tri else 3 * tri - 2, 1)
+        b = date(year, 12, 31) if not tri else (date(year, 3 * tri, calendar.monthrange(year, 3 * tri)[1]))
+        sales = [dict(r) for r in con.execute(
+            "SELECT i.*, c.tenant, c.tenant_nif, p.alias, p.address FROM rent_invoices i JOIN contracts c ON c.id=i.contract_id "
+            "JOIN properties p ON p.id=c.property_id WHERE i.owner_id=? AND i.issue_date BETWEEN ? AND ? ORDER BY i.year, i.series, i.number",
+            (owner_id, a.isoformat(), b.isoformat()))]
+        sup = [dict(r) for r in con.execute(
+            "SELECT u.*, c.tenant, p.alias, p.address FROM utilities u JOIN contracts c ON c.id=u.contract_id "
+            "JOIN properties p ON p.id=u.property_id WHERE p.owner_id=? AND u.bill_date BETWEEN ? AND ? ORDER BY u.bill_date, u.id",
+            (owner_id, a.isoformat(), b.isoformat()))] if lv["suministros"] >= 1 else []
+        return {"year": year, "q": tri, "from": a.isoformat(), "to": b.isoformat(), "sales": sales, "supplies": sup}
+
+    def taxes_zip(self):
+        """ZIP para el asesor: facturas de alquiler y de suministros del periodo, con un resumen en CSV de cada grupo."""
+        con = db()
+        try:
+            user = self.current_user(con)
+            owner_id, role, lv = self.cartera(con, user)
+            t = self.taxes_data(con, owner_id, lv, self.query())
+            con.commit()
+        finally:
+            con.close()
+        nombre = f"Impuestos {t['year']}" + (f" {t['q']}T" if t["q"] else "")
+
+        def limpio(x):
+            return re.sub(r'[\\/:*?"<>|]+', "-", str(x)).strip()[:80] or "sin-nombre"
+
+        def num(c):
+            return f"{c / 100:.2f}".replace(".", ",")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            filas = ["Número;Fecha;Inmueble;Inquilino;NIF inquilino;Mes facturado;Base;IVA %;IVA;Retención %;Retención;Total;Archivo"]
+            for i in t["sales"]:
+                ref, arch = invoice_ref(i), f"Alquiler (ventas)/{invoice_ref(i)} {limpio(i['tenant'])}.pdf"
+                filas.append(";".join([ref, i["issue_date"], i["alias"] or i["address"], i["tenant"], i["tenant_nif"],
+                                       f"{MESES[i['ym'] % 12]} {i['ym'] // 12}", num(i["base"]), f"{i['iva_pct']:g}", num(i["iva"]),
+                                       f"{i['irpf_pct']:g}", num(i["irpf"]), num(i["total"]), arch]))
+                self._zip_file(z, f"{nombre}/{arch}", i["file"])
+            tot = [sum(i[k] for i in t["sales"]) for k in ("base", "iva", "irpf", "total")]
+            filas.append(";".join(["TOTAL", "", "", "", "", "", num(tot[0]), "", num(tot[1]), "", num(tot[2]), num(tot[3]), ""]))
+            z.writestr(f"{nombre}/Alquiler (ventas).csv", "\ufeff" + "\r\n".join(filas))
+            filas = ["Fecha;Inmueble;Inquilino;Tipo;Importe;Cobrada;Archivo"]
+            for u in t["supplies"]:
+                tipo = {"luz": "Luz", "agua": "Agua"}.get(u["kind"], u["label"] or "Otro")
+                inm = limpio(u["alias"] or u["address"])
+                arch = f"Suministros/{inm}/{u['bill_date']} {limpio(tipo)} {num(u['amount'])} EUR.pdf"
+                filas.append(";".join([u["bill_date"], u["alias"] or u["address"], u["tenant"], tipo, num(u["amount"]), u["paid_on"] or "", arch]))
+                self._zip_file(z, f"{nombre}/{arch}", u["file"])
+            filas.append(";".join(["TOTAL", "", "", "", num(sum(u["amount"] for u in t["supplies"])), "", ""]))
+            z.writestr(f"{nombre}/Suministros.csv", "\ufeff" + "\r\n".join(filas))
+        data = buf.getvalue()
+        self.send_bytes(200, data, "application/zip", [("Cache-Control", "no-store"),
+                        ("Content-Disposition", f'attachment; filename="{nombre.replace(" ", "_")}.zip"')])
+
+    @staticmethod
+    def _zip_file(z, arcname, file):
+        """Añade un PDF al ZIP; si el nombre ya existe (dos facturas iguales), le pone un número."""
+        full = os.path.join(UPLOADS, file)
+        if not os.path.isfile(full):
+            return
+        base, n = arcname, 2
+        while arcname in z.namelist():
+            arcname = base[:-4] + f" ({n}).pdf"
+            n += 1
+        z.write(full, arcname)
 
     def read_utility(self, con, owner_id, data):
         cfg = ai_config(con)
@@ -1883,7 +2060,7 @@ class Handler(BaseHTTPRequestHandler):
                 "lastSeen": u["last_seen"], "planId": u["plan_id"], "blocked": bool(u["blocked"]),
                 "properties": u["props"], "helpers": u["helpers"], "isAdmin": is_admin(u),
                 "disabled": sorted(disabled_set(u)), "maxProps": u["max_props"],
-                "email": u["email"], "activated": bool(u["activated_at"]), "countFrom": u["count_from"],
+                "email": u["email"], "activated": bool(u["activated_at"]), "countFrom": u["count_from"], "taxesEnabled": bool(u["taxes_enabled"]),
                 "mustSetPin": bool(u["must_set_pin"]),
             } for u in con.execute(
                 "SELECT u.*, (SELECT COUNT(*) FROM properties p WHERE p.owner_id=u.id AND p.archived=0) AS props, "
@@ -1953,6 +2130,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not con.execute("SELECT 1 FROM plans WHERE id=?", (data["planId"],)).fetchone():
                     raise ApiError(400, "Ese plan no existe.")
                 con.execute("UPDATE users SET plan_id=? WHERE id=?", (data["planId"], uid))
+            if "taxesEnabled" in data:
+                con.execute("UPDATE users SET taxes_enabled=? WHERE id=?", (1 if data["taxesEnabled"] else 0, uid))
             if data.get("activate"):
                 if con.execute("SELECT must_set_pin FROM users WHERE id=?", (uid,)).fetchone()[0]:
                     raise ApiError(400, "Este usuario todavía no ha creado su contraseña: reenvíele el correo.")

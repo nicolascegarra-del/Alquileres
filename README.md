@@ -21,7 +21,7 @@ PWA para que propietarios lleven la cuenta de sus alquileres desde el móvil: pa
 
 - **Inquilinos por fechas:** cada inmueble guarda una lista de contratos (inquilino, teléfono, renta, fecha de inicio y de fin). Con «Cambiar de inquilino» el anterior queda cerrado la víspera y conserva sus pagos y deudas. Las fechas de dos inquilinos no pueden pisarse. Si uno sale y otro entra dentro del mismo mes, la renta de ese mes se reparte por días (por ejemplo, sale el 15 de mayo: paga 15/31 de la renta; el nuevo paga los 16 días restantes y su día de cobro ese mes es el día que entra). En la ficha, «Corregir el importe de un mes» permite poner otra cantidad a mano.
 - **Subida del IPC:** se apunta el porcentaje y la fecha desde la que aplica (al dar de alta el inmueble o después, en la ficha). La renta sube sola desde la mensualidad de ese mes; los meses anteriores no cambian. Pasada la fecha, la ficha vuelve a mostrar «Sin subida de IPC programada» para apuntar la del año siguiente.
-- **Facturas de suministros:** solo en los inmuebles con la casilla «Necesito facturas de suministros». Se sube el PDF o se hacen fotos al papel, una por página; las fotos se convierten en un PDF en el propio móvil (máximo 5 MB) con tipo (luz, agua u otro con texto libre), importe y fecha. La factura se asigna al inquilino que estaba en el inmueble en esa fecha y queda **pendiente de pago** hasta que se marca como pagada; cuenta en Pendiente.
+- **Facturas de suministros** (pestaña Suministros): solo en los inmuebles con la casilla «Necesito facturas de suministros». Se sube el PDF o se hacen fotos al papel, una por página; las fotos se convierten en un PDF en el propio móvil (máximo 5 MB) con tipo (luz, agua u otro con texto libre), importe y fecha. La factura se asigna al inquilino que estaba en el inmueble en esa fecha y queda **pendiente de cobro** hasta que se marca como cobrada; cuenta en Pendiente.
 - **Subida en dos pasos:** 1) el documento (PDF o fotos); 2) los datos, con la factura a la vista (al lado en el ordenador, desplegable en el móvil; se muestra con PDF.js, incluido en `public/vendor/pdfjs`) y un botón **Atrás** que conserva lo escrito.
 - **Lectura con IA (opcional):** si el administrador la configura en `/admin` → «IA para leer facturas», al pasar al paso 2 la IA lee el PDF y rellena tipo, importe, fecha e inmueble (por la dirección de suministro). El usuario revisa y corrige antes de guardar. Si la IA falla, se rellena a mano.
 - **Envío por WhatsApp o correo:** tras guardar, «WhatsApp» y «Correo» abren el mensaje ya escrito, con un enlace al PDF, para el teléfono o el correo del inquilino; solo hay que pulsar Enviar. «Enviar el PDF como archivo» usa el menú de compartir del móvil para adjuntar el documento de verdad. No es un envío sin intervención: eso exige la API de WhatsApp Business de Meta o un servidor de correo.
@@ -31,19 +31,34 @@ PWA para que propietarios lleven la cuenta de sus alquileres desde el móvil: pa
 
 ## Pantallas y cobros
 
-- **Pestañas:** Inicio · Pendiente · Facturas · Inmuebles · Cuenta.
+- **Pestañas:** Inicio · Pendiente · Suministros · Impuestos (si el superadmin la activa) · Inmuebles · Cuenta.
 - **Inicio:** panel con lo cobrado, lo pendiente y lo previsto de **este mes**, **los últimos 3 meses** o **el año en curso**; el cobrado se separa en efectivo y banco. Debajo, lo que falta por cobrar este mes.
 - **Cobrar:** se elige el importe (puede ser **parcial**: lo que falta queda pendiente), la fecha (**hoy** u otra) y la forma (**efectivo** o **banco**). Un mes puede tener varios cobros; en la ficha del inmueble se ven todos y se pueden quitar.
+- **Pendiente** muestra cada mes desde el mismo día de cobro (si paga el día 1, ese día ya aparece para anotarle el cobro).
 - **Contactar** (desde Pendiente o desde la ficha): teléfono, WhatsApp y correo con el mensaje de recordatorio, y el detalle de lo que debe.
-- **Ficha del inmueble** (desde Inmuebles): inquilinos, cambio de inquilino, IPC, historial de cobros mes a mes, acuerdos, facturas y datos del inmueble.
+- **Ficha del inmueble** (desde Inmuebles): inquilinos, cambio de inquilino, **Finalizar contrato** (con la fecha del último día; lo que deba se conserva), **Asignar un inquilino** si no tiene, IPC, historial de cobros mes a mes, acuerdos, facturas y datos del inmueble.
 - **Tamaño del texto:** botones A− / A+ arriba, o en Cuenta (Pequeño, Normal, Grande, Muy grande). Se guarda en la cuenta del usuario.
 - Los cobros de versiones anteriores pasan solos al nuevo sistema, con la forma de pago sin indicar.
+
+## Alta de un inquilino con fecha pasada
+
+Si el contrato empieza antes del mes actual, al darlo de alta la app pregunta qué hacer con los meses ya vencidos:
+- **Generarlos como pendientes de cobro** (aparecen en Pendiente).
+- **Generarlos como ya cobrados** (para un inquilino que está al día; se anotan como cobrados el día de cobro de cada mes, sin forma de pago).
+- **No generarlos** (se empieza a contar desde este mes).
+
+## Impuestos (opcional)
+
+El superadmin la activa por usuario en `/admin` (columna «Impuestos»). Muestra, por año y trimestre, las facturas de alquiler emitidas (base, IVA, retenciones, total) y las de suministros, y permite **descargar un ZIP para el asesor**:
+- `Alquiler (ventas)/` con los PDF de las facturas de alquiler y `Alquiler (ventas).csv` con el resumen y los totales.
+- `Suministros/<inmueble>/` con los PDF de las facturas de suministros y `Suministros.csv`.
+- Los CSV usan `;` y coma decimal, y se abren directamente con Excel.
 
 ## IVA, retención de IRPF y facturas de alquiler
 
 - **En el inquilino** (apartado «Impuestos y factura»): IVA (sin IVA, 21 % o 10 %), retención de IRPF (sin retención o 19 %), NIF y dirección fiscal del inquilino, y si la factura se hace y envía **automáticamente** cada mes, con el día.
 - **Lo que se cobra** cada mes es base + IVA − retención (por ejemplo 1.000 + 210 − 190 = 1.020 €). La ficha y la pantalla de cobro muestran el desglose. El reparto por días se aplica a la base.
-- **Datos fiscales del propietario** en Cuenta → «Datos para las facturas»: nombre o razón social, NIF, dirección y serie. Sin ellos no se emiten facturas.
+- **Datos fiscales del propietario** en Cuenta → «Datos para las facturas»: nombre o razón social, NIF, calle, número, código postal, población, municipio, provincia, teléfono, correo, número de cuenta (IBAN, se comprueba el dígito de control) y serie. El IBAN aparece en la factura como forma de pago. Sin ellos no se emiten facturas.
 - **Emitir:** en la ficha del inmueble, cada mes tiene «Emitir factura» (si el inquilino tiene NIF o impuestos). La factura es un PDF con los datos de las dos partes, el periodo, la base, el IVA, la retención y el total; en vivienda sin IVA lleva la mención de exención. Se puede ver y enviar por correo.
 - **Numeración** correlativa por propietario, serie y año: `2027-A-0001`, `2027-A-0002`… Un mes no se factura dos veces. Solo se puede borrar la **última** emitida (para corregir un error sin dejar huecos).
 - **Automático:** el servidor revisa cada hora los contratos con factura automática; cuando llega el día del mes, emite la factura de ese mes y la envía al correo del inquilino. Si el servidor estuvo apagado ese día, la emite en cuanto arranca. Los fallos de envío quedan anotados en la factura.

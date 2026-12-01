@@ -14,7 +14,8 @@
   var TABS = [
     { id: 'inicio', mod: 'pagos', label: 'Inicio', svg: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="9" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="14" width="8" height="7" rx="2"/></svg>' },
     { id: 'pendiente', mod: 'pagos', label: 'Pendiente', svg: '<svg class="i" viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/><path d="M12 10v4.5"/><path d="M12 17.5v.2"/></svg>' },
-    { id: 'facturas', mod: 'suministros', label: 'Facturas', svg: '<svg class="i" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>' },
+    { id: 'facturas', mod: 'suministros', label: 'Suministros', svg: '<svg class="i" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>' },
+    { id: 'impuestos', mod: 'pagos', taxes: true, label: 'Impuestos', svg: '<svg class="i" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>' },
     { id: 'pisos', mod: 'inmuebles', label: 'Inmuebles', svg: '<svg class="i" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/></svg>' },
     { id: 'cuenta', label: 'Cuenta', svg: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1-3.800 4-5.500 7.500-5.500s6.500 1.700 7.500 5.500"/></svg>' }
   ];
@@ -330,7 +331,10 @@
   /* ---------- pendiente ---------- */
   /* Lo que debe un inquilino: meses vencidos (lo que falta), facturas y acuerdos sin terminar. */
   function debeDe(p, c) {
-    var d = deuda(p).filter(function (mo) { return mo.c === c; });
+    var h = hoy(), d = p.months.filter(function (mo) {
+      /* Desde el mismo día de cobro ya aparece: si es puntual, ese día se le anota el cobro. */
+      return mo.c === c && mo.falta > 0 && !mo.agreementId && (mo.ym < h.ym || mo.due <= h.d);
+    });
     var u = sinPagar(p.id).filter(function (x) { return x.contractId === c.id; });
     var ags = c.agreements.filter(function (a) { return !estAc(a).done; });
     return { d: d, u: u, ags: ags, t: suma(d, 'falta') + suma(u, 'amount') + ags.reduce(function (acc, a) { return acc + estAc(a).left; }, 0) };
@@ -367,7 +371,7 @@
             }).join('') +
             x.u.map(function (u) {
               return '<div class="kv"><span><b>Factura de ' + esc(tipo(u).toLowerCase()) + '</b><br>' + eur(u.amount) + ' · ' + fechaC(u.billDate) + '</span>' +
-                (can('suministros') ? '<button class="btn mini" data-act="factura-pagada" data-id="' + u.id + '">Pagada</button>' : '') + '</div>';
+                (can('suministros') ? '<button class="btn mini" data-act="factura-pagada" data-id="' + u.id + '">Cobrada</button>' : '') + '</div>';
             }).join('') +
             x.ags.map(function (a) {
               var e = estAc(a);
@@ -457,6 +461,12 @@
     var p = prop(id), c = p.cur, h, pagos = lv('pagos') >= 1, edit = can('inmuebles');
     h = '<button class="back" data-act="volver">‹ Volver</button>' +
       '<header class="stack"><h1>' + esc(nom(p)) + '</h1><p class="muted">' + esc(p.tenant) + (p.alias ? ' · ' + esc(p.address) : '') + '</p></header>';
+    var proximo = p.contracts.filter(function (k) { return k.startDate > S.data.today; })[0];
+    if (!c && edit) {
+      h += '<section class="status-card none"><span class="dot">' + ICON.none + '</span><div><p class="lbl">Sin inquilino</p><p>' +
+        (proximo ? esc(proximo.tenant) + ' entrará el ' + fechaC(proximo.startDate) + '.' : 'Ahora mismo no hay ningún contrato de alquiler.') + '</p></div></section>' +
+        (proximo ? '' : '<button class="btn primary" data-act="nuevo-contrato" data-id="' + id + '">+ Asignar un inquilino</button>');
+    }
     h += '<section class="card"><h2>Inquilinos</h2>' + (p.contracts.length ? '' : '<p class="muted">Todavía no ha tenido ninguno.</p>') +
       p.contracts.slice().reverse().map(function (k) {
         var fin = k.endDate && k.endDate < S.data.today, r = k.nextRaise;
@@ -469,9 +479,11 @@
           (k.autoInvoice && esPropietario() && !(S.data.fiscal && S.data.fiscal.nif) ? '<p class="err">La factura automática no se hará hasta que rellene sus datos fiscales en Cuenta.</p>' : '') +
           '<div class="btn-row">' + (edit ? '<button class="btn mini" data-act="editar-contrato" data-id="' + id + '" data-cid="' + k.id + '">Cambiar datos</button>' +
             (fin ? '' : '<button class="btn mini" data-act="ipc" data-id="' + id + '" data-cid="' + k.id + '">Subida IPC</button>') : '') +
-          '<button class="btn mini plain" data-act="contactar" data-id="' + id + '" data-cid="' + k.id + '">Contactar</button></div></div>';
+          '<button class="btn mini plain" data-act="contactar" data-id="' + id + '" data-cid="' + k.id + '">Contactar</button>' +
+          (edit && !fin ? '<button class="btn mini plain" data-act="fin-contrato" data-id="' + id + '" data-cid="' + k.id + '">' + (k.endDate ? 'Cambiar fin' : 'Finalizar contrato') + '</button>' : '') +
+          '</div></div>';
       }).join('') +
-      (edit ? '<button class="btn" data-act="nuevo-contrato" data-id="' + id + '">' + (c ? 'Cambiar de inquilino' : '+ Añadir inquilino') + '</button>' : '') + '</section>';
+      (edit && c ? '<button class="btn" data-act="nuevo-contrato" data-id="' + id + '">Cambiar de inquilino</button>' : '') + '</section>';
     if (pagos && p.months.length) {
       h += '<section class="card"><h2>Mes a mes</h2>' + p.months.slice().reverse().slice(0, 12).map(function (m2) {
         var s = est(p, m2);
@@ -507,7 +519,7 @@
         var cu = contrato(p, u.contractId);
         return '<div class="kv"><span><b>' + esc(tipo(u)) + '</b> · ' + eur(u.amount) + '<br><span class="muted">' + fechaC(u.billDate) +
           (cu && cu !== c ? ' · ' + esc(cu.tenant) : '') + (u.sentAt ? '' : ' · sin enviar') + '</span></span>' +
-          (can('suministros') ? '<button class="btn mini" data-act="factura-pagada" data-id="' + u.id + '">Pagada</button>' : '') + '</div>';
+          (can('suministros') ? '<button class="btn mini" data-act="factura-pagada" data-id="' + u.id + '">Cobrada</button>' : '') + '</div>';
       }).join('') : '<p class="muted">Ninguna.</p>') +
         (function () {
           var r = resumenFacturas(S.data.utilities.filter(function (x) { return x.propertyId === id; }));
@@ -518,7 +530,7 @@
     }
     if (lv('inmuebles') >= 1) {
       h += '<section class="card"><h2>Datos del inmueble</h2>' +
-        (p.alias ? '<div class="kv"><span>Nombre corto</span><b class="r">' + esc(p.alias) + '</b></div>' : '') +
+        (p.alias ? '<div class="kv"><span>Nombre</span><b class="r">' + esc(p.alias) + '</b></div>' : '') +
         '<div class="kv"><span>Dirección</span><b class="r">' + esc(p.address) + '</b></div>' +
         '<div class="kv"><span>Día de cobro</span><b class="r">Día ' + p.dueDay + '</b></div>' +
         (lv('suministros') >= 1 ? '<div class="kv"><span>Facturas de suministros</span><b class="r">' + (p.utilities ? 'Sí' : 'No') + '</b></div>' : '');
@@ -556,6 +568,10 @@
       '<input type="email" id="con-mail" inputmode="email" autocapitalize="none" maxlength="120"' + val('email') + '></label>' +
       '<label class="f">Renta al mes (€)<input type="number" id="con-renta" inputmode="decimal" min="1" step="0.01" required' + val('rent') + '></label>' +
       '<label class="f">Fecha en que empieza el contrato<input type="date" id="con-inicio" required value="' + (c ? c.startDate : S.data.today) + '"></label>' +
+      (c ? '' : '<fieldset class="card pasados" id="con-pasados" hidden><legend>Los meses anteriores a este ya han vencido. ¿Qué hacemos con ellos?</legend>' +
+        '<label class="radio"><input type="radio" name="pasados" value="pendientes" checked><span><b>Generarlos como pendientes de cobro</b><small>Aparecerán en Pendiente hasta que los cobre.</small></span></label>' +
+        '<label class="radio"><input type="radio" name="pasados" value="cobrados"><span><b>Generarlos como ya cobrados</b><small>Para un inquilino que está al día.</small></span></label>' +
+        '<label class="radio"><input type="radio" name="pasados" value="no"><span><b>No generarlos</b><small>Se empieza a contar desde este mes.</small></span></label></fieldset>') +
       '<label class="f">Fecha en que termina<small>Déjela vacía si todavía no se sabe.</small><input type="date" id="con-fin"' + val('endDate') + '></label>' +
       '<details class="card"' + (c && (c.ivaPct || c.irpfPct || c.autoInvoice) ? ' open' : '') + '><summary><b>Impuestos y factura</b> (locales, oficinas…)</summary><div class="stack-lg" style="margin-top:.8rem">' +
       '<p class="muted">La vivienda no lleva IVA ni retención. Los locales y oficinas suelen llevar IVA del 21 % y, si el inquilino es empresa o autónomo, retención de IRPF del 19 %. Consulte con su asesor.</p>' +
@@ -579,8 +595,8 @@
     function val(k) { return p ? ' value="' + esc(p[k]) + '"' : ''; }
     return '<button class="back" data-act="volver">‹ Volver</button><header><h1>' + (p ? 'Cambiar datos' : 'Añadir un inmueble') + '</h1></header>' +
       '<form id="form-piso" class="stack-lg">' +
-      '<label class="f">Nombre corto<small>Para reconocerlo rápido. Por ejemplo: «Piso de la playa» o «Local farmacia».</small>' +
-      '<input type="text" id="piso-alias" maxlength="40"' + val('alias') + '></label>' +
+      '<label class="f">Nombre<small>Para reconocerlo rápido. Por ejemplo: «Piso de la playa, 2º B» o «Local de la farmacia».</small>' +
+      '<input type="text" id="piso-alias" maxlength="100"' + val('alias') + '></label>' +
       '<label class="f">Dirección<input type="text" id="piso-dir" maxlength="120" placeholder="Calle, número y piso" required' + val('address') + '></label>' +
       '<label class="f">Día del mes en que paga<input type="number" id="piso-dia" inputmode="numeric" min="1" max="28" required value="' + (p ? p.dueDay : 5) + '"></label>' +
       (lv('suministros') >= 1 ? '<label class="check"><input type="checkbox" id="piso-sum"' + (p && p.utilities ? ' checked' : '') + '>' +
@@ -612,6 +628,55 @@
       '<input type="date" id="ipc-fecha" required></label>' +
       '<button class="btn primary" type="submit">Guardar la subida</button></form>' +
       (r ? '<button class="btn plain" data-act="quitar-ipc" data-id="' + p.id + '" data-cid="' + c.id + '">Quitar la subida programada</button>' : '');
+  }
+
+  function vFinContrato(sc) {
+    var p = prop(sc.id), c = contrato(p, sc.cid);
+    return '<button class="back" data-act="volver">‹ Volver</button><header class="stack"><h1>Finalizar contrato</h1><p class="muted">' + esc(c.tenant) + ' · ' + esc(nom(p)) + '</p></header>' +
+      '<p class="msg">Los meses hasta esa fecha siguen contando: lo que deba se conserva en Pendiente. Si sale a mitad de mes, ese mes se cobra por días. ' +
+      'Después podrá asignar un inquilino nuevo al inmueble.</p>' +
+      '<form id="form-fin" class="stack-lg"><label class="f">Último día del contrato<input type="date" id="fin-fecha" required min="' + c.startDate + '" value="' + (c.endDate || S.data.today) + '"></label>' +
+      '<button class="btn primary" type="submit">Finalizar el contrato</button></form>';
+  }
+
+  /* ---------- impuestos ---------- */
+  function vImpuestos() {
+    var h = hoy(), y = S.taxYear || h.y, q = S.taxQ == null ? Math.floor((h.m - 1) / 3) + 1 : S.taxQ, clave = y + '-' + q + '-' + S.cartera, T = S.taxData;
+    S.taxYear = y; S.taxQ = q;
+    if (!T || T.clave !== clave) {
+      if (S.taxPide !== clave) {
+        S.taxPide = clave;
+        api('GET', '/api/taxes?year=' + y + '&q=' + q).then(function (r) { r.clave = clave; S.taxData = r; if (S.tab === 'impuestos' && !S.screen) render(false); })
+          .catch(function (e) { S.taxPide = null; toast(e.message); });
+      }
+    }
+    var cab = '<header class="stack"><h1>Impuestos</h1><p class="muted">Sus facturas de alquiler (ventas) y de suministros de cada periodo, para su asesor.</p></header>' +
+      '<div class="grid2"><label class="f">Año<select id="tax-year">' + [h.y, h.y - 1, h.y - 2, h.y - 3].map(function (x) {
+        return '<option' + (x === y ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f">Periodo<select id="tax-q">' + [[0, 'Todo el año'], [1, '1er trimestre'], [2, '2º trimestre'], [3, '3er trimestre'], [4, '4º trimestre']].map(function (o) {
+        return '<option value="' + o[0] + '"' + (o[0] === q ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label></div>';
+    if (!T || T.clave !== clave) return cab + '<div class="espera"><span></span></div>';
+    var v = T.sales, u = T.supplies, sv = function (k) { return v.reduce(function (a, x) { return a + x[k]; }, 0) / 100; };
+    var su = u.reduce(function (a, x) { return a + x.amount; }, 0) / 100;
+    return cab +
+      '<section class="summary"><p class="muted">Del ' + fechaC(T.from) + ' al ' + fechaC(T.to) + '</p>' +
+      '<h2>Alquiler (ventas): ' + v.length + (v.length === 1 ? ' factura' : ' facturas') + '</h2>' +
+      '<div class="kv"><span>Base imponible</span><b class="r">' + eur(sv('base')) + '</b></div>' +
+      '<div class="kv"><span>IVA repercutido</span><b class="r">' + eur(sv('iva')) + '</b></div>' +
+      '<div class="kv"><span>Retenciones de IRPF</span><b class="r">' + eur(sv('irpf')) + '</b></div>' +
+      '<div class="kv"><span>Total facturado</span><b class="r">' + eur(sv('total')) + '</b></div>' +
+      '<h2>Suministros: ' + u.length + (u.length === 1 ? ' factura' : ' facturas') + '</h2>' +
+      '<div class="kv"><span>Importe total</span><b class="r">' + eur(su) + '</b></div></section>' +
+      (v.length || u.length ? '<a class="btn primary" href="/api/taxes/zip?year=' + y + '&q=' + q + '&cartera=' + encodeURIComponent(S.cartera || '') + '" download>Descargar todo en un ZIP para el asesor</a>' +
+        '<p class="muted">El ZIP lleva los PDF ordenados en carpetas (Alquiler y Suministros, por inmueble) y un resumen de cada grupo que se abre con Excel.</p>' : '') +
+      '<section class="card"><h2>Facturas de alquiler</h2>' + (v.length ? v.map(function (i) {
+        return '<div class="kv"><span><a target="_blank" rel="noopener" href="/factura/' + esc(i.file) + '">' + i.year + '-' + esc(i.series) + '-' + String(i.number).padStart(4, '0') + '</a> · ' + fechaC(i.issue_date) +
+          '<br><span class="muted">' + esc(i.alias || i.address) + ' · ' + esc(i.tenant) + '</span></span><b class="r">' + eur(i.total / 100) + '</b></div>';
+      }).join('') : '<p class="muted">Ninguna en este periodo.</p>') + '</section>' +
+      '<section class="card"><h2>Facturas de suministros</h2>' + (u.length ? u.map(function (x) {
+        return '<div class="kv"><span><a target="_blank" rel="noopener" href="/factura/' + esc(x.file) + '">' + esc(TIPOS[x.kind] || x.label || 'Otro') + '</a> · ' + fechaC(x.bill_date) +
+          '<br><span class="muted">' + esc(x.alias || x.address) + ' · ' + esc(x.tenant) + '</span></span><b class="r">' + eur(x.amount / 100) + '</b></div>';
+      }).join('') : '<p class="muted">Ninguna en este periodo.</p>') + '</section>';
   }
 
   /* ---------- facturas de suministros ---------- */
@@ -657,7 +722,7 @@
           '<div class="btn-row"><a class="btn" target="_blank" rel="noopener" href="' + u.url + '">Ver el PDF</a>' +
           (ac ? '<button class="btn" data-act="acuerdo" data-id="' + p.id + '" data-aid="' + ac.id + '">Ver el acuerdo</button>' : '<span></span>') + '</div></article>';
       }
-      return '<article class="card"><p><span class="pill ' + (u.paidOn ? 'ok' : 'bad') + '">' + (u.paidOn ? 'Pagada el ' + fecha(u.paidOn) : 'Pendiente de pago') + '</span> ' +
+      return '<article class="card"><p><span class="pill ' + (u.paidOn ? 'ok' : 'bad') + '">' + (u.paidOn ? 'Cobrada el ' + fecha(u.paidOn) : 'Pendiente de cobro') + '</span> ' +
         (u.paidOn ? '' : u.emailSentAt ? '<span class="pill ok">Correo enviado el ' + fecha(u.emailSentAt) + '</span>'
           : '<span class="pill ' + (u.sentAt ? 'ok' : 'warn') + '">' + (u.sentAt ? 'Enviada el ' + fecha(u.sentAt) : 'Sin enviar') + '</span>') +
         (!u.paidOn && u.emailError && !u.emailSentAt ? ' <span class="pill bad">Correo no enviado</span>' : '') + '</p>' +
@@ -665,14 +730,14 @@
         (!u.paidOn && u.emailError && !u.emailSentAt ? '<p class="err">' + esc(u.emailError) + '</p>' : '') +
         (u.paidOn ? '' : botonesEnvio(u, !u.sentAt)) +
         '<div class="btn-row"><a class="btn" target="_blank" rel="noopener" href="' + u.url + '">Ver el PDF</a>' +
-        (edit ? (u.paidOn ? '<button class="btn plain" data-act="factura-impagada" data-id="' + u.id + '">Quitar el pago</button>'
-          : '<button class="btn" data-act="factura-pagada" data-id="' + u.id + '">Ya la ha pagado</button>') : '<span></span>') + '</div>' +
+        (edit ? (u.paidOn ? '<button class="btn plain" data-act="factura-impagada" data-id="' + u.id + '">Quitar el cobro</button>'
+          : '<button class="btn" data-act="factura-pagada" data-id="' + u.id + '">Cobrada</button>') : '<span></span>') + '</div>' +
         (edit ? (S.confirm === 'u' + u.id
           ? '<p class="err">¿Seguro que quiere borrar esta factura?</p><div class="btn-row"><button class="btn danger" data-act="borrar-factura-si" data-id="' + u.id + '">Sí, borrarla</button>' +
           '<button class="btn plain" data-act="borrar-no">No, dejarla</button></div>'
           : '<button class="btn plain" data-act="borrar-factura" data-id="' + u.id + '">Borrar la factura</button>') : '') + '</article>';
     }
-    var h = '<header class="stack"><h1>Facturas</h1><p class="muted">Luz, agua y otros gastos que paga el inquilino.</p></header>';
+    var h = '<header class="stack"><h1>Suministros</h1><p class="muted">Facturas de luz, agua y otros gastos que paga el inquilino.</p></header>';
     if (!conSum.length) {
       return h + '<section class="card"><h2>Ningún inmueble las tiene activadas</h2><p>Para subir facturas, abra el inmueble, pulse «Cambiar estos datos» y marque «Necesito facturas de suministros».</p></section>';
     }
@@ -695,8 +760,8 @@
           '<span class="pill ' + (r.pend ? 'bad' : 'ok') + '">' + (r.pend ? 'Debe ' + eur(r.pend) : 'Al día') + '</span></button>';
       }).join('') + '</section>';
     }
-    return h + '<section class="stack"><h2>Pendientes de pago (' + pend.length + ')</h2>' + (pend.length ? pend.map(item).join('') : '<p class="muted">No hay facturas pendientes.</p>') + '</section>' +
-      (hechas.length ? '<section class="stack"><h2>Pagadas (' + hechas.length + ')</h2>' + hechas.slice(0, 30).map(item).join('') + '</section>' : '');
+    return h + '<section class="stack"><h2>Pendientes de cobro (' + pend.length + ')</h2>' + (pend.length ? pend.map(item).join('') : '<p class="muted">No hay facturas pendientes.</p>') + '</section>' +
+      (hechas.length ? '<section class="stack"><h2>Cobradas (' + hechas.length + ')</h2>' + hechas.slice(0, 30).map(item).join('') + '</section>' : '');
   }
   function vDoc() {
     if (S.doc) return '<div class="kv"><span><b>' + esc(S.doc.name) + '</b><br><span class="muted">PDF</span></span><button class="btn mini plain" type="button" data-act="doc-quitar">Quitar</button></div>';
@@ -941,7 +1006,18 @@
         '<form id="form-fiscal" class="stack">' +
         '<label class="f">Nombre o razón social<input type="text" id="fis-nombre" maxlength="100" value="' + esc(d.fiscal.name) + '"></label>' +
         '<label class="f">NIF<input type="text" id="fis-nif" maxlength="20" autocapitalize="characters" value="' + esc(d.fiscal.nif) + '"></label>' +
-        '<label class="f">Dirección fiscal<input type="text" id="fis-dir" maxlength="160" value="' + esc(d.fiscal.address) + '"></label>' +
+        (function () {
+          var F = d.fiscal, campo = function (id, k, lbl, max, extra) {
+            return '<label class="f">' + lbl + '<input type="' + (extra || 'text') + '" id="fis-' + id + '" maxlength="' + max + '" value="' + esc(F[k] || '') + '"' +
+              (id === 'cp' ? ' inputmode="numeric"' : id === 'iban' ? ' autocapitalize="characters"' : '') + '></label>';
+          };
+          return '<div class="grid2">' + campo('calle', 'street', 'Calle', 120) + campo('num', 'number', 'Número, piso, puerta', 20) + '</div>' +
+            '<div class="grid2">' + campo('cp', 'zip', 'Código postal', 10) + campo('pob', 'town', 'Población', 80) + '</div>' +
+            '<div class="grid2">' + campo('mun', 'city', 'Municipio', 80) + campo('prov', 'province', 'Provincia', 60) + '</div>' +
+            '<div class="grid2">' + campo('tel', 'phone', 'Teléfono', 30, 'tel') + campo('mail', 'email', 'Correo', 120, 'email') + '</div>' +
+            '<label class="f">Número de cuenta (IBAN)<small>Aparece en las facturas para que le paguen por transferencia.</small>' +
+            '<input type="text" id="fis-iban" maxlength="34" autocapitalize="characters" placeholder="ES00 0000 0000 0000 0000 0000" value="' + esc((F.iban || '').replace(/(.{4})/g, '$1 ').trim()) + '"></label>';
+        })() +
         '<label class="f">Serie de las facturas<small>Una letra o código corto. Normalmente «A».</small><input type="text" id="fis-serie" maxlength="6" autocapitalize="characters" value="' + esc(d.fiscal.series) + '"></label>' +
         '<button class="btn" type="submit">Guardar datos fiscales</button></form></section>';
     }
@@ -978,7 +1054,7 @@
     if (!S.data) {
       h = vAuth(); tabsBar.hidden = true; appEl.classList.add('no-tabs');
     } else {
-      var tabs = TABS.filter(function (t) { return !t.mod || lv(t.mod) >= 1; });
+      var tabs = TABS.filter(function (t) { return (!t.mod || lv(t.mod) >= 1) && (!t.taxes || S.data.taxes); });
       if (!tabs.some(function (t) { return t.id === S.tab; })) S.tab = tabs[0].id;
       if (s && s.name === 'piso') h = vPiso(s.id);
       else if (s && s.name === 'form-piso') h = vFormPiso(s.id);
@@ -989,10 +1065,11 @@
       else if (s && s.name === 'nuevo-acuerdo') h = vNuevoAcuerdo(s);
       else if (s && s.name === 'cobro') h = vCobro(s);
       else if (s && s.name === 'contacto') h = vContacto(s);
+      else if (s && s.name === 'fin-contrato') h = vFinContrato(s);
       else if (s && s.name === 'acuerdo') h = vAcuerdo(s);
       else if (s && s.name === 'importe') h = vImporte(s);
       else if (s && s.name === 'invitar') h = vInvitar(s);
-      else h = { inicio: vInicio, pendiente: vPendiente, facturas: vFacturas, pisos: vPisos, cuenta: vCuenta }[S.tab]();
+      else h = { inicio: vInicio, pendiente: vPendiente, facturas: vFacturas, impuestos: vImpuestos, pisos: vPisos, cuenta: vCuenta }[S.tab]();
       tabsBar.hidden = false; appEl.classList.remove('no-tabs');
       tabsEl.style.gridTemplateColumns = 'repeat(' + tabs.length + ',1fr)';
       tabsEl.classList.toggle('many', tabs.length > 5);
@@ -1001,7 +1078,7 @@
       }).join('');
     }
     view.innerHTML = h;
-    totalContrato();
+    totalContrato(); pasados();
     appEl.classList.toggle('ancho', !!(s && s.name === 'nueva-factura' && S.fac && S.fac.paso === 'datos'));
     if (s && s.name === 'nueva-factura' && S.fac && S.fac.paso === 'datos') mostrarVisor();
     if (top) window.scrollTo(0, 0);
@@ -1025,6 +1102,7 @@
     else if (act === 'abrir') go({ name: 'piso', id: id });
     else if (act === 'editar') go({ name: 'form-piso', id: id });
     else if (act === 'nuevo-contrato') go({ name: 'form-contrato', id: id });
+    else if (act === 'fin-contrato') go({ name: 'fin-contrato', id: id, cid: cid });
     else if (act === 'editar-contrato') go({ name: 'form-contrato', id: id, cid: cid });
     else if (act === 'ipc') go({ name: 'form-ipc', id: id, cid: cid });
     else if (act === 'ir') go({ name: b.getAttribute('data-screen') });
@@ -1117,8 +1195,8 @@
       run(function () { return api('DELETE', '/api/agreements/' + b.getAttribute('data-aid')).then(function () { S.screen = { name: 'piso', id: id }; }); }, 'Acuerdo anulado.');
     }
     else if (act === 'cobrar') { S.cobroFecha = 'hoy'; go({ name: 'cobro', id: id, cid: cid, ym: ym, from: S.screen }); }
-    else if (act === 'factura-pagada') { run(facturaPagada(id, true), 'Factura anotada como pagada.', function () { run(facturaPagada(id, false)); }); }
-    else if (act === 'factura-impagada') { run(facturaPagada(id, false), 'Pago de la factura quitado.', function () { run(facturaPagada(id, true)); }); }
+    else if (act === 'factura-pagada') { run(facturaPagada(id, true), 'Factura anotada como cobrada.', function () { run(facturaPagada(id, false)); }); }
+    else if (act === 'factura-impagada') { run(facturaPagada(id, false), 'Cobro de la factura quitado.', function () { run(facturaPagada(id, true)); }); }
     else if (act === 'enviada') {
       /* El enlace abre WhatsApp; aquí solo se apunta que se ha enviado. */
       api('POST', '/api/utilities/' + id + '/sent', {}).then(function () { return load(false); }).catch(function () { });
@@ -1164,6 +1242,11 @@
   });
 
   /* Lo que paga el inquilino con IVA y retención, mientras se escribe. */
+  /* La pregunta de los meses vencidos solo sale si el contrato empieza antes de este mes. */
+  function pasados() {
+    var box = document.getElementById('con-pasados'), ini = document.getElementById('con-inicio');
+    if (box && ini) box.hidden = !ini.value || ymDe(ini.value) >= hoy().ym;
+  }
   function totalContrato() {
     var el = document.getElementById('con-total'); if (!el) return;
     var base = cent(Number(document.getElementById('con-renta').value || 0)), iva = Number(document.getElementById('con-iva').value), irpf = Number(document.getElementById('con-irpf').value);
@@ -1172,11 +1255,13 @@
     el.innerHTML = 'Cada mes: base ' + eur(base / 100) + (iva ? ' + IVA ' + eur(vi / 100) : '') + (irpf ? ' − retención ' + eur(vr / 100) : '') +
       ' = <b>el inquilino paga ' + eur((base + vi - vr) / 100) + '</b>' + (irpf ? ' (la retención la ingresa él en Hacienda)' : '') + '.';
   }
-  document.addEventListener('input', function (ev) { if (/^ac-/.test(ev.target.id)) previa(); if (/^con-(renta|iva|irpf)$/.test(ev.target.id)) totalContrato(); });
+  document.addEventListener('input', function (ev) { if (/^ac-/.test(ev.target.id)) previa(); if (/^con-(renta|iva|irpf)$/.test(ev.target.id)) totalContrato(); if (ev.target.id === 'con-inicio') pasados(); });
   document.addEventListener('change', function (ev) {
     var t = ev.target;
     if (/^ac-/.test(t.id)) { previa(); return; }
     if (/^con-(iva|irpf)$/.test(t.id)) { totalContrato(); return; }
+    if (t.id === 'con-inicio') { pasados(); return; }
+    if (t.id === 'tax-year' || t.id === 'tax-q') { S.taxYear = Number(document.getElementById('tax-year').value); S.taxQ = Number(document.getElementById('tax-q').value); render(false); return; }
     if (t.id === 'fac-filtro') { S.facProp = Number(t.value); render(false); return; }
     if ((t.id === 'fac-foto' || t.id === 'fac-archivo') && t.files && t.files.length) { S.fac.leer = true; añadirDoc([].slice.call(t.files)); t.value = ''; return; }
     if (t.id === 'fac-tipo') { document.getElementById('fac-otro-caja').hidden = t.value !== 'otro'; }
@@ -1263,7 +1348,7 @@
     var f = ev.target.id, v = function (i) { var el = document.getElementById(i); return el ? el.value.trim() : ''; };
     function datosContrato() {
       return { tenant: v('con-inq'), phone: v('con-tel'), email: v('con-mail'), rent: v('con-renta'), startDate: v('con-inicio'), endDate: v('con-fin'), ipcPct: v('con-ipc'), ipcDate: v('con-ipc-fecha'),
-        ivaPct: v('con-iva'), irpfPct: v('con-irpf'), tenantNif: v('con-nif'), tenantAddress: v('con-dirf'), autoInvoice: !!(document.getElementById('con-auto') || {}).checked, invoiceDay: v('con-dia-fac') };
+        pastMode: (document.querySelector('input[name=pasados]:checked') || {}).value, ivaPct: v('con-iva'), irpfPct: v('con-irpf'), tenantNif: v('con-nif'), tenantAddress: v('con-dirf'), autoInvoice: !!(document.getElementById('con-auto') || {}).checked, invoiceDay: v('con-dia-fac') };
     }
     if (f === 'form-auth') {
       var reg = S.auth === 'registro', ident = v('auth-tel');
@@ -1365,8 +1450,15 @@
         .then(function () { toast('Clave cambiada. Ya ha entrado.'); })
         .catch(function (e) { S.err = e.message; render(false); })
         .then(function () { S.busy = false; });
+    } else if (f === 'form-fin') {
+      var sf = S.screen;
+      run(function () { return api('POST', '/api/contracts/' + sf.cid + '/end', { endDate: v('fin-fecha') }).then(function () { S.screen = { name: 'piso', id: sf.id }; }); },
+        'Contrato finalizado.').then(function () { window.scrollTo(0, 0); });
     } else if (f === 'form-fiscal') {
-      run(function () { return api('PUT', '/api/me/fiscal', { name: v('fis-nombre'), nif: v('fis-nif'), address: v('fis-dir'), series: v('fis-serie') }); }, 'Datos fiscales guardados.');
+      run(function () {
+        return api('PUT', '/api/me/fiscal', { name: v('fis-nombre'), nif: v('fis-nif'), series: v('fis-serie'), street: v('fis-calle'), number: v('fis-num'),
+          zip: v('fis-cp'), town: v('fis-pob'), city: v('fis-mun'), province: v('fis-prov'), phone: v('fis-tel'), email: v('fis-mail'), iban: v('fis-iban') });
+      }, 'Datos fiscales guardados.');
     } else if (f === 'form-clave') {
       run(function () {
         return api('POST', '/api/password', { current: document.getElementById('clave-actual').value, pin: document.getElementById('clave-nueva').value });

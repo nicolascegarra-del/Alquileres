@@ -44,6 +44,8 @@
         '<td><select data-plan-user="' + u.id + '" aria-label="Plan de ' + esc(u.name) + '">' + D.plans.map(function (x) {
           return '<option value="' + x.id + '"' + (x.id === u.planId ? ' selected' : '') + '>' + esc(x.name) + '</option>';
         }).join('') + '</select></td>' +
+        '<td>' + (u.taxesEnabled ? '<span class="pill ok">Activado</span> <button class="btn plain" data-imp="' + u.id + '" data-v="0">Desactivar</button>'
+          : '<span class="pill none">No</span> <button class="btn" data-imp="' + u.id + '" data-v="1">Activar</button>') + '</td>' +
         '<td>' + (u.disabled.indexOf('suministros') < 0
           ? '<span class="pill ok">Activadas</span> <button class="btn plain" data-sum="' + u.id + '" data-v="0">Desactivar</button>'
           : '<span class="pill bad">Desactivadas</span> <button class="btn" data-sum="' + u.id + '" data-v="1">Activar</button>') + '</td>' +
@@ -53,7 +55,7 @@
         '<td>' + (u.blocked ? '<span class="pill bad">Desactivado</span> <button class="btn" data-bloquear="' + u.id + '" data-v="0">Activar</button>'
           : '<span class="pill ok">Activo</span> <button class="btn plain" data-bloquear="' + u.id + '" data-v="1">Desactivar</button>') + '</td>' +
         '<td><button class="btn" data-reset="' + u.id + '">Código de recuperación</button></td></tr>';
-    }).join('') : '<tr><td colspan="12" class="muted">' + (D.users.length ? 'Ningún usuario coincide con la búsqueda.' : 'Todavía no se ha dado de alta nadie.') + '</td></tr>';
+    }).join('') : '<tr><td colspan="13" class="muted">' + (D.users.length ? 'Ningún usuario coincide con la búsqueda.' : 'Todavía no se ha dado de alta nadie.') + '</td></tr>';
     $('planes').innerHTML = D.plans.map(function (p) {
       return '<tr><td><input type="text" id="pl-nombre-' + p.id + '" value="' + esc(p.name) + '" maxlength="30" aria-label="Nombre del plan"></td>' +
         '<td><input type="text" id="pl-precio-' + p.id + '" value="' + esc(p.price) + '" maxlength="30" aria-label="Precio"></td>' +
@@ -187,6 +189,8 @@
     var u = b.getAttribute('data-bloquear'), p = b.getAttribute('data-guardar-plan'), rs = b.getAttribute('data-reset');
     var su = b.getAttribute('data-sum'), ver = b.getAttribute('data-ver'), lim = b.getAttribute('data-limite');
     var act = b.getAttribute('data-activar'), ree = b.getAttribute('data-reenviar');
+    var imp = b.getAttribute('data-imp');
+    if (imp) change(api('PUT', '/api/admin/users/' + imp, { taxesEnabled: b.getAttribute('data-v') === '1' }), b.getAttribute('data-v') === '1' ? 'Impuestos activado.' : 'Impuestos desactivado.');
     if (act) change(api('PUT', '/api/admin/users/' + act, { activate: true }), 'Cuenta activada. Ya puede entrar.');
     if (ree) change(api('POST', '/api/admin/users/' + ree + '/activation', {}).then(function (r) { return r; }), 'Correo de activación enviado.');
     if (su) {
