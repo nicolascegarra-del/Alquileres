@@ -19,11 +19,14 @@
     { id: 'pisos', mod: 'inmuebles', label: 'Inmuebles', svg: '<svg class="i" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/></svg>' },
     { id: 'cuenta', label: 'Cuenta', svg: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1-3.800 4-5.500 7.500-5.500s6.500 1.700 7.500 5.500"/></svg>' }
   ];
-  var MODS = [
-    { id: 'pagos', label: 'Pagos e impagos' }, { id: 'suministros', label: 'Facturas de suministros' },
-    { id: 'inmuebles', label: 'Inmuebles e inquilinos' }
+  /* Permisos de un usuario autorizado: ve todo lo del propietario; cada permiso habilita unas acciones. */
+  var PERMS = [
+    { id: 'inmuebles', label: 'Añadir inmuebles', help: 'Dar de alta inmuebles y gestionar inmuebles e inquilinos (cambios, IPC, finalizar contrato).' },
+    { id: 'suministros', label: 'Añadir facturas de suministros', help: 'Subir facturas, enviarlas y marcarlas como cobradas.' },
+    { id: 'cobros', label: 'Gestionar cobros', help: 'Anotar y quitar cobros, corregir importes y emitir facturas de alquiler.' },
+    { id: 'acuerdos', label: 'Gestionar acuerdos de pago', help: 'Hacer acuerdos y anotar sus cuotas.' },
+    { id: 'contactar', label: 'Contactar para reclamar los pagos', help: 'Llamar, enviar WhatsApp o correo con lo que debe.' }
   ];
-  var NIVEL = ['No lo ve', 'Solo puede ver', 'Puede ver y anotar'];
   var TIPOS = { luz: 'Luz', agua: 'Agua' };
 
   var params = new URLSearchParams(location.search);
@@ -132,8 +135,8 @@
   function sinPagar(pid) { return S.data.utilities.filter(function (u) { return !u.paidOn && !u.agreementId && (!pid || u.propertyId === pid); }); }
   function periodo(c) { return c.endDate ? 'Del ' + fechaC(c.startDate) + ' al ' + fechaC(c.endDate) : 'Desde el ' + fechaC(c.startDate); }
   function resumen(perms) {
-    var t = MODS.filter(function (m) { return perms[m.id] > 0; }).map(function (m) { return m.label + (perms[m.id] === 1 ? ' (solo ver)' : ''); });
-    return t.length ? t.join(' · ') : 'Nada';
+    var t = PERMS.filter(function (m) { return perms[m.id]; }).map(function (m) { return m.label; });
+    return t.length ? t.join(' · ') : 'Solo puede ver';
   }
 
   /* Prepara los datos del servidor: inquilino actual y meses de todos los inquilinos, en orden. */
@@ -388,8 +391,8 @@
               return '<div class="kv"><span><b>Acuerdo de pago</b> · quedan ' + eur(e.left) + '<br><span class="pill ' + e.k + '">' + e.label + '</span></span>' +
                 '<button class="btn mini" data-act="acuerdo" data-id="' + p.id + '" data-aid="' + a.id + '">Ver</button></div>';
             }).join('') +
-            ((x.d.some(function (mo) { return mo.ym < hoy().ym; }) || x.u.length) && can('pagos') ? '<button class="btn" data-act="nuevo-acuerdo" data-id="' + p.id + '" data-cid="' + c.id + '">Hacer un acuerdo de pago</button>' : '') +
-            '<button class="btn primary" data-act="contactar" data-id="' + p.id + '" data-cid="' + c.id + '">Contactar</button></article>';
+            ((x.d.some(function (mo) { return mo.ym < hoy().ym; }) || x.u.length) && can('acuerdos') ? '<button class="btn" data-act="nuevo-acuerdo" data-id="' + p.id + '" data-cid="' + c.id + '">Hacer un acuerdo de pago</button>' : '') +
+            (can('contactar') ? '<button class="btn primary" data-act="contactar" data-id="' + p.id + '" data-cid="' + c.id + '">Contactar</button>' : '') + '</article>';
         }).join('') + '</section>';
     }
     if (sin.length) {
@@ -490,7 +493,7 @@
           (k.autoInvoice && esPropietario() && !(S.data.fiscal && S.data.fiscal.nif) ? '<p class="err">La factura automática no se hará hasta que rellene sus datos fiscales en Cuenta.</p>' : '') +
           '<div class="btn-row">' + (edit ? '<button class="btn mini" data-act="editar-contrato" data-id="' + id + '" data-cid="' + k.id + '">Cambiar datos</button>' +
             (fin ? '' : '<button class="btn mini" data-act="ipc" data-id="' + id + '" data-cid="' + k.id + '">Subida IPC</button>') : '') +
-          '<button class="btn mini plain" data-act="contactar" data-id="' + id + '" data-cid="' + k.id + '">Contactar</button>' +
+          (can('contactar') ? '<button class="btn mini plain" data-act="contactar" data-id="' + id + '" data-cid="' + k.id + '">Contactar</button>' : '') +
           (edit && !fin ? '<button class="btn mini plain" data-act="fin-contrato" data-id="' + id + '" data-cid="' + k.id + '">' + (k.endDate ? 'Cambiar fin' : 'Finalizar contrato') + '</button>' : '') +
           '</div></div>';
       }).join('') +
@@ -519,7 +522,7 @@
             return '<div class="kv"><span><b>' + esc(k.tenant) + '</b> · quedan ' + eur(ea.left) + '<br><span class="pill ' + ea.k + '">' + ea.label + '</span></span>' +
               '<button class="btn mini" data-act="acuerdo" data-id="' + id + '" data-aid="' + a.id + '">Ver</button></div>';
           }).join('');
-        }).join('') + (can('pagos') ? conDeuda.map(function (k) {
+        }).join('') + (can('acuerdos') ? conDeuda.map(function (k) {
           return '<button class="btn" data-act="nuevo-acuerdo" data-id="' + id + '" data-cid="' + k.id + '">Hacer un acuerdo de pago con ' + esc(k.tenant.split(' ')[0]) + '</button>';
         }).join('') : '') + '</section>';
       }
@@ -917,7 +920,7 @@
   function vAcuerdo(sc) {
     var a = S.ags[sc.aid];
     if (!a) return vInicio();
-    var e = estAc(a), renta = rentaEn(a.c, a.startYm), edit = can('pagos'), tel = telLimpio(a.c.phone);
+    var e = estAc(a), renta = rentaEn(a.c, a.startYm), edit = can('acuerdos'), tel = telLimpio(a.c.phone);
     var meses = a.p.months.filter(function (mo) { return mo.agreementId === a.id; });
     var facts = S.data.utilities.filter(function (u) { return u.agreementId === a.id; });
     var h = '<button class="back" data-act="volver">‹ Volver</button><header class="stack"><h1>Acuerdo de pago</h1>' +
@@ -948,7 +951,7 @@
       meses.map(function (mo) { return '<div class="kv"><span>Alquiler de ' + mes(mo.ym) + '</span><b class="r">' + eur(mo.rent) + '</b></div>'; }).join('') +
       facts.map(function (u) { return '<div class="kv"><span>Factura de ' + esc(tipo(u).toLowerCase()) + ' del ' + fechaC(u.billDate) + '</span><b class="r">' + eur(u.amount) + '</b></div>'; }).join('') +
       '</section>';
-    if (!e.done) {
+    if (!e.done && can('contactar')) {
       h += '<a class="btn" target="_blank" rel="noopener" href="https://wa.me/' + tel + '?text=' + encodeURIComponent(textoAcuerdo(a)) + '">Enviar el acuerdo por WhatsApp</a>';
     }
     if (edit && !e.done) {
@@ -1007,7 +1010,9 @@
         }).join('') +
         '<button class="btn" data-act="ir" data-screen="invitar">+ Añadir una persona</button></section>';
     } else {
-      h += '<section class="card"><h2>Está ayudando a ' + esc(d.cartera.ownerName) + '</h2><p>' + esc(resumen(d.cartera.perms)) + '.</p></section>';
+      h += '<section class="card"><h2>Usuario autorizado de ' + esc(d.cartera.ownerName) + '</h2><p>Puede ver todos sus alquileres.' +
+        ' Además puede: ' + esc(resumen(d.cartera.can).toLowerCase()) + '.</p>' +
+        (d.authorized ? '<p class="muted">Su cuenta no tiene alquileres propios. Si quiere llevar los suyos, necesita una suscripción: póngase en contacto con KLYP.</p>' : '') + '</section>';
     }
     h += '<section class="card"><h2>Tamaño del texto</h2><p class="muted">Se guarda en su cuenta: lo verá igual en todos sus dispositivos.</p>' +
       '<div class="seg seg4">' + ESCALAS.map(function (x, i) {
@@ -1052,12 +1057,10 @@
       '<form id="form-invitar" class="stack-lg">' +
       (a ? '' : '<label class="f">Nombre<input type="text" id="inv-nombre" maxlength="60" required></label>' +
         '<label class="f">Correo<input type="email" id="inv-mail" inputmode="email" autocapitalize="none" maxlength="120" required></label>') +
-      MODS.map(function (m) {
-        var v = a ? a.perms[m.id] : 2;
-        return '<label class="f">' + m.label + '<select id="inv-' + m.id + '">' + [2, 1, 0].map(function (n) {
-          return '<option value="' + n + '"' + (n === v ? ' selected' : '') + '>' + NIVEL[n] + '</option>';
-        }).join('') + '</select></label>';
-      }).join('') +
+      '<fieldset class="card permisos"><legend>Qué puede hacer</legend><p class="muted">Siempre puede ver todo. Marque lo que además puede hacer.</p>' +
+      PERMS.map(function (m) {
+        return '<label class="check"><input type="checkbox" id="inv-' + m.id + '"' + (a && a.perms[m.id] ? ' checked' : '') + '><span><b>' + m.label + '</b><small>' + m.help + '</small></span></label>';
+      }).join('') + '</fieldset>' +
       '<button class="btn primary" type="submit">' + (a ? 'Guardar permisos' : 'Enviar invitación') + '</button></form>';
   }
   /* ---------- pintar ---------- */
@@ -1444,7 +1447,7 @@
       }, 'Importe guardado.').then(function () { window.scrollTo(0, 0); });
     } else if (f === 'form-invitar') {
       var nombre = v('inv-nombre'), uid = S.screen.uid, perms = {};
-      MODS.forEach(function (m) { perms[m.id] = Number(v('inv-' + m.id)); });
+      PERMS.forEach(function (m) { perms[m.id] = document.getElementById('inv-' + m.id).checked; });
       if (uid) {
         run(function () { return api('PUT', '/api/helpers/' + uid, { perms: perms }).then(function () { S.screen = null; }); }, 'Permisos guardados.')
           .then(function () { window.scrollTo(0, 0); });

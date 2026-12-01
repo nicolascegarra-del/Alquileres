@@ -34,7 +34,11 @@
       '<div class="card"><p class="muted">Inmuebles</p><p class="price">' + D.users.reduce(function (a, u) { return a + u.properties; }, 0) + '</p></div>';
     $('usuarios').innerHTML = us.length ? us.map(function (u) {
       var p = plan(u.planId);
-      return '<tr><td><b>' + esc(u.name) + '</b>' + (u.isAdmin ? ' <span class="pill ok">Admin</span>' : '') + '</td>' +
+      var tipo = u.isAdmin ? '' : u.authorized
+        ? '<br><span class="pill none">Autorizado' + (u.helps.length ? ' de ' + esc(u.helps.join(', ')) : '') + '</span> <button class="btn plain" data-tipo="' + u.id + '" data-v="owner">Pasar a propietario</button>'
+        : (u.helps.length ? '<br><span class="muted">Propietario · también ayuda a ' + esc(u.helps.join(', ')) + '</span>' +
+          (u.properties === 0 ? ' <button class="btn plain" data-tipo="' + u.id + '" data-v="authorized">Pasar a autorizado</button>' : '') : '');
+      return '<tr><td><b>' + esc(u.name) + '</b>' + (u.isAdmin ? ' <span class="pill ok">Admin</span>' : '') + tipo + '</td>' +
         '<td class="num">' + (u.phone.indexOf('@') < 0 ? esc(u.phone) : '—') + '</td><td>' + esc(u.email || '—') +
         (u.activated ? '' : '<br><span class="pill warn">' + (u.mustSetPin ? 'Sin contraseña todavía' : 'Sin activar') + '</span>' +
           (u.mustSetPin ? '' : ' <button class="btn plain" data-activar="' + u.id + '">Activar</button>') +
@@ -244,6 +248,9 @@
     var u = b.getAttribute('data-bloquear'), p = b.getAttribute('data-guardar-plan'), rs = b.getAttribute('data-reset');
     var su = b.getAttribute('data-sum'), ver = b.getAttribute('data-ver'), lim = b.getAttribute('data-limite');
     var act = b.getAttribute('data-activar'), ree = b.getAttribute('data-reenviar');
+    var tp = b.getAttribute('data-tipo');
+    if (tp) change(api('PUT', '/api/admin/users/' + tp, { accountType: b.getAttribute('data-v') }),
+      b.getAttribute('data-v') === 'owner' ? 'Ahora es propietario: puede tener alquileres propios.' : 'Ahora es usuario autorizado.');
     var imp = b.getAttribute('data-imp');
     if (imp) change(api('PUT', '/api/admin/users/' + imp, { taxesEnabled: b.getAttribute('data-v') === '1' }), b.getAttribute('data-v') === '1' ? 'Impuestos activado.' : 'Impuestos desactivado.');
     if (act) change(api('PUT', '/api/admin/users/' + act, { activate: true }), 'Cuenta activada. Ya puede entrar.');

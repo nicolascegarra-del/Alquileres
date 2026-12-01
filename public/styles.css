@@ -171,6 +171,8 @@ table .btn{display:inline-flex;vertical-align:middle;min-height:2.3rem;font-size
   .fac-grid{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:start}
   .fac-grid .visor{position:sticky;top:1rem;max-height:calc(100vh - 2rem);overflow:auto}
 }
+fieldset.permisos{margin:0;gap:.4rem}
+fieldset.permisos legend{font-weight:700;padding:0 .3rem}
 fieldset.pasados{margin:0;border:1.5px solid var(--accent);gap:.5rem}
 fieldset.pasados legend{font-weight:700;padding:0 .3rem}
 label.radio{display:grid;grid-template-columns:1.6rem minmax(0,1fr);gap:.5rem;align-items:start;cursor:pointer;padding:.3rem 0}

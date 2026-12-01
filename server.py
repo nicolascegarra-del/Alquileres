@@ -275,7 +275,8 @@ def init_db():
                             ("contracts", "auto_invoice", "INTEGER NOT NULL DEFAULT 0"), ("contracts", "invoice_day", "INTEGER NOT NULL DEFAULT 1"),
                             ("users", "fiscal_name", "TEXT NOT NULL DEFAULT ''"), ("users", "fiscal_nif", "TEXT NOT NULL DEFAULT ''"),
                             ("users", "fiscal_address", "TEXT NOT NULL DEFAULT ''"), ("users", "invoice_series", "TEXT NOT NULL DEFAULT 'A'"),
-                            ("contracts", "count_from", "TEXT"), ("users", "taxes_enabled", "INTEGER NOT NULL DEFAULT 0"),
+                            ("contracts", "count_from", "TEXT"),
+                            ("members", "perms2", "TEXT"), ("invites", "perms2", "TEXT"), ("users", "account_type", "TEXT NOT NULL DEFAULT ''"), ("users", "taxes_enabled", "INTEGER NOT NULL DEFAULT 0"),
                             ("users", "fiscal_street", "TEXT NOT NULL DEFAULT ''"),
                             ("users", "fiscal_number", "TEXT NOT NULL DEFAULT ''"),
                             ("users", "fiscal_zip", "TEXT NOT NULL DEFAULT ''"),
@@ -370,29 +371,56 @@ def money(data, key, msg):
     return v
 
 
+# Permisos de un usuario autorizado: ve todo lo del propietario; cada permiso habilita unas acciones.
+PERMS = ("inmuebles", "suministros", "cobros", "acuerdos", "contactar")
+
+
 def clean_perms(raw):
     if not isinstance(raw, dict):
         raise ApiError(400, "Elija qué puede hacer.")
-    out = {}
-    for m in MODULES:
-        v = raw.get(m, 0)
-        if v not in (0, 1, 2):
-            raise ApiError(400, "Elija qué puede hacer.")
-        out[m] = v
-    if not any(out.values()):
-        raise ApiError(400, "Elija al menos un apartado que pueda ver.")
-    return out
+    return {k: bool(raw.get(k)) for k in PERMS}
 
 
 def member_perms(row):
-    """Permisos de un ayudante por apartado: 0 no lo ve, 1 solo ve, 2 ve y anota."""
-    if row["perms"]:
+    """Permisos nuevos de un autorizado. Si aún no se han guardado con el sistema nuevo, se traducen
+    de los antiguos (por apartado: 0 no lo ve, 1 solo ve, 2 ve y anota) sin tocar lo guardado."""
+    keys = row.keys()
+    if "perms2" in keys and row["perms2"]:
         try:
-            saved = json.loads(row["perms"])
-            return {m: saved.get(m, 0) for m in MODULES}
+            saved = json.loads(row["perms2"])
+            return {k: bool(saved.get(k)) for k in PERMS}
         except ValueError:
             pass
-    return {m: 1 if row["role"] == "viewer" else 2 for m in MODULES}
+    old = None
+    if row["perms"]:
+        try:
+            old = json.loads(row["perms"])
+        except ValueError:
+            old = None
+    if old is None:  # versión más antigua: «puede anotar» o «solo ver»
+        anota = row["role"] != "viewer"
+        return {k: anota for k in PERMS}
+    pagos = old.get("pagos", 0) >= 2
+    return {"inmuebles": old.get("inmuebles", 0) >= 2, "suministros": old.get("suministros", 0) >= 2,
+            "cobros": pagos, "acuerdos": pagos, "contactar": pagos}
+
+
+def levels(perms):
+    """Niveles internos que usa el resto del código (1 ve, 2 ve y actúa) a partir de los permisos nuevos."""
+    return {"pagos": 2 if perms["cobros"] else 1, "acuerdos": 2 if perms["acuerdos"] else 1,
+            "contactar": 2 if perms["contactar"] else 1, "suministros": 2 if perms["suministros"] else 1,
+            "inmuebles": 2 if perms["inmuebles"] else 1}
+
+
+def is_authorized(con, u):
+    """Usuario autorizado: ayuda a uno o más propietarios y no tiene alquileres propios.
+    Las cuentas que ya tienen inmuebles propios siguen siendo de propietario."""
+    if u["account_type"] == "owner" or is_admin(u):
+        return False
+    if u["account_type"] == "authorized":
+        return True
+    return bool(con.execute("SELECT 1 FROM members WHERE user_id=?", (u["id"],)).fetchone()) and \
+        not con.execute("SELECT 1 FROM properties WHERE owner_id=? AND archived=0", (u["id"],)).fetchone()
 
 
 def disabled_set(user):
@@ -1063,13 +1091,26 @@ class Handler(BaseHTTPRequestHandler):
         owner_id = int(raw) if raw.isdigit() else user["id"]
         row = None
         if owner_id != user["id"]:
-            row = con.execute("SELECT role, perms FROM members WHERE owner_id=? AND user_id=?", (owner_id, user["id"])).fetchone()
+            row = con.execute("SELECT role, perms, perms2 FROM members WHERE owner_id=? AND user_id=?", (owner_id, user["id"])).fetchone()
+        if not row and is_authorized(con, user):
+            # Un autorizado no tiene alquileres propios: entra en los de quien le invitó.
+            row = con.execute("SELECT owner_id, role, perms, perms2 FROM members WHERE user_id=? ORDER BY owner_id LIMIT 1",
+                              (user["id"],)).fetchone()
+            if not row:
+                raise ApiError(403, "Su cuenta es de usuario autorizado y ya no tiene acceso a ningún alquiler. "
+                                    "Para llevar alquileres propios hace falta una suscripción: póngase en contacto con KLYP.")
+            owner_id = row["owner_id"]
         if row:
-            role, lv = "helper", member_perms(row)
+            role, perms = "helper", member_perms(row)
+            lv = levels(perms)
         else:
-            owner_id, role, lv = user["id"], "owner", {m: 2 for m in MODULES}
+            owner_id, role, perms = user["id"], "owner", {k: True for k in PERMS}
+            lv = levels(perms)
         for m in disabled_set(user):  # apartados que el administrador le ha quitado a este usuario
             lv[m] = 0
+            if m == "pagos":
+                lv["acuerdos"] = lv["contactar"] = 0
+        lv["perms"] = perms
         return owner_id, role, lv
 
     # ---------- API ----------
@@ -1176,7 +1217,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.need_edit(lv, "pagos")
                 return self.set_amount(con, c, data)
             if m == "POST" and seg[2:] == ["agreements"]:
-                self.need_edit(lv, "pagos")
+                self.need_edit(lv, "acuerdos")
                 return self.new_agreement(con, c, data)
             if m == "POST" and seg[2:] == ["invoices"]:
                 self.need_edit(lv, "pagos")
@@ -1234,7 +1275,7 @@ class Handler(BaseHTTPRequestHandler):
             return None
 
         if r == "agreements":
-            self.need_edit(lv, "pagos")
+            self.need_edit(lv, "acuerdos")
             aid = self.int_seg(seg, 1)
             ag = con.execute("SELECT a.* FROM agreements a JOIN contracts c ON c.id=a.contract_id "
                              "JOIN properties p ON p.id=c.property_id WHERE a.id=? AND p.owner_id=?", (aid, owner_id)).fetchone()
@@ -1297,7 +1338,7 @@ class Handler(BaseHTTPRequestHandler):
                 return None
 
         if r in ("invites", "helpers"):
-            if role != "owner":
+            if role != "owner" or is_authorized(con, user):
                 raise ApiError(403, "Solo el propietario puede cambiar quién le ayuda.")
             if r == "invites" and m == "POST" and len(seg) == 1:
                 return self.new_invite(con, owner_id, data)
@@ -1310,7 +1351,7 @@ class Handler(BaseHTTPRequestHandler):
                 con.execute("DELETE FROM invites WHERE code=? AND owner_id=?", (seg[1], owner_id))
                 return None
             if r == "helpers" and m == "PUT" and len(seg) == 2:
-                con.execute("UPDATE members SET perms=? WHERE owner_id=? AND user_id=?",
+                con.execute("UPDATE members SET perms2=? WHERE owner_id=? AND user_id=?",
                             (json.dumps(clean_perms(data.get("perms"))), owner_id, self.int_seg(seg, 1)))
                 return None
             if r == "helpers" and m == "DELETE" and len(seg) == 2:
@@ -1328,7 +1369,9 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def need_edit(lv, module):
         if lv[module] < 2:
-            raise ApiError(403, "No tiene permiso para anotar en este apartado.")
+            raise ApiError(403, {"pagos": "No tiene permiso para gestionar cobros.", "acuerdos": "No tiene permiso para gestionar acuerdos de pago.",
+                                 "suministros": "No tiene permiso para añadir facturas de suministros.",
+                                 "inmuebles": "No tiene permiso para añadir o cambiar inmuebles."}.get(module, "No tiene permiso para hacer esto."))
 
     def base_url(self):
         """Dirección pública para los enlaces de los correos."""
@@ -1413,8 +1456,8 @@ class Handler(BaseHTTPRequestHandler):
         out = {}
         inv = con.execute("SELECT * FROM invites WHERE code=?", (row["invite"],)).fetchone() if row["invite"] else None
         if inv and inv["owner_id"] != row["user_id"]:
-            con.execute("INSERT OR REPLACE INTO members(owner_id, user_id, role, perms) VALUES(?,?,?,?)",
-                        (inv["owner_id"], row["user_id"], inv["role"], inv["perms"]))
+            con.execute("INSERT OR REPLACE INTO members(owner_id, user_id, role, perms, perms2) VALUES(?,?,?,?,?)",
+                        (inv["owner_id"], row["user_id"], inv["role"], inv["perms"], inv["perms2"]))
             con.execute("DELETE FROM invites WHERE code=?", (inv["code"],))
             out["ownerId"] = inv["owner_id"]
         self.start_session(con, row["user_id"])
@@ -1581,12 +1624,14 @@ class Handler(BaseHTTPRequestHandler):
             for u in con.execute(
                 "SELECT u.* FROM utilities u JOIN properties p ON p.id=u.property_id "
                 "WHERE p.owner_id=? AND p.archived=0 ORDER BY u.id DESC LIMIT 400", (owner_id,))]
-        carteras = [{"ownerId": user["id"], "name": user["name"], "role": "owner"}] + [
+        carteras = ([] if is_authorized(con, user) else [{"ownerId": user["id"], "name": user["name"], "role": "owner"}]) + [
             {"ownerId": c["owner_id"], "name": c["name"], "role": "helper"} for c in con.execute(
                 "SELECT m.owner_id, u.name FROM members m JOIN users u ON u.id=m.owner_id WHERE m.user_id=?",
                 (user["id"],))]
         out = {"user": user_json(user), "today": today,
-               "cartera": {"ownerId": owner_id, "ownerName": owner["name"], "role": role, "perms": lv},
+               "cartera": {"ownerId": owner_id, "ownerName": owner["name"], "role": role,
+                           "perms": {k: v for k, v in lv.items() if k != "perms"}, "can": lv["perms"]},
+               "authorized": is_authorized(con, user),
                "carteras": carteras, "plan": owner_plan(con, owner_id), "properties": props,
                "utilities": utilities, "taxes": bool(owner["taxes_enabled"]),
                "templates": {t: dict(zip(("subject", "body"), template(con, t))) for t in CLIENT_TEMPLATES}, "mailReady": smtp_ready(smtp_config(con)), "aiReady": ai_ready(ai_config(con)), "publicUrl": PUBLIC_URL, "helpers": [], "invites": []}
@@ -1595,7 +1640,7 @@ class Handler(BaseHTTPRequestHandler):
                                  **{k: owner["fiscal_" + k] for k in FISCAL})
             out["helpers"] = [{"userId": h["user_id"], "name": h["name"], "email": h["email"], "perms": member_perms(h)}
                               for h in con.execute(
-                                  "SELECT m.user_id, m.role, m.perms, u.name, u.email FROM members m JOIN users u ON u.id=m.user_id "
+                                  "SELECT m.user_id, m.role, m.perms, m.perms2, u.name, u.email FROM members m JOIN users u ON u.id=m.user_id "
                                   "WHERE m.owner_id=?", (owner_id,))]
             out["invites"] = [{"code": i["code"], "name": i["name"], "email": i["email"], "perms": member_perms(i),
                                "expired": bool(i["expires_at"] and i["expires_at"] < time.time())}
@@ -2061,7 +2106,7 @@ class Handler(BaseHTTPRequestHandler):
         if not smtp_ready(smtp_config(con)):
             raise ApiError(503, "Ahora mismo no se pueden enviar correos. Póngase en contacto con KLYP.")
         code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
-        con.execute("INSERT INTO invites(code, owner_id, name, role, perms, created_at, email) VALUES(?,?,?,?,?,?,?)",
+        con.execute("INSERT INTO invites(code, owner_id, name, role, perms2, created_at, email) VALUES(?,?,?,?,?,?,?)",
                     (code, owner_id, name, "custom", json.dumps(perms), date.today().isoformat(), email))
         return self.send_invite(con, code, owner_id, name, email)
 
@@ -2116,11 +2161,12 @@ class Handler(BaseHTTPRequestHandler):
             if phone and con.execute("SELECT 1 FROM users WHERE phone=?", (phone,)).fetchone():
                 raise ApiError(409, "Ya hay una cuenta con ese móvil. Déjelo vacío o escriba otro.")
             plan = con.execute("SELECT id FROM plans ORDER BY sort, id LIMIT 1").fetchone()
-            uid = con.execute("INSERT INTO users(name, phone, email, pass_hash, plan_id, created_at, activated_at) VALUES(?,?,?,?,?,?,?)",
+            uid = con.execute("INSERT INTO users(name, phone, email, pass_hash, plan_id, created_at, activated_at, account_type) "
+                              "VALUES(?,?,?,?,?,?,?,'authorized')",
                               (name, phone or inv["email"], inv["email"], hash_pin(pin), plan["id"], today, today)).lastrowid
         if uid != inv["owner_id"]:
-            con.execute("INSERT OR REPLACE INTO members(owner_id, user_id, role, perms) VALUES(?,?,?,?)",
-                        (inv["owner_id"], uid, inv["role"], inv["perms"]))
+            con.execute("INSERT OR REPLACE INTO members(owner_id, user_id, role, perms, perms2) VALUES(?,?,?,?,?)",
+                        (inv["owner_id"], uid, inv["role"], inv["perms"], inv["perms2"]))
         con.execute("DELETE FROM invites WHERE code=?", (inv["code"],))
         self.start_session(con, uid)
         return {"ownerId": inv["owner_id"]}
@@ -2132,8 +2178,8 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "Ese código no es válido o ya se ha usado.")
         if inv["owner_id"] == user["id"]:
             raise ApiError(400, "Ese código es suyo: es para la persona a la que invita.")
-        con.execute("INSERT OR REPLACE INTO members(owner_id, user_id, role, perms) VALUES(?,?,?,?)",
-                    (inv["owner_id"], user["id"], inv["role"], inv["perms"]))
+        con.execute("INSERT OR REPLACE INTO members(owner_id, user_id, role, perms, perms2) VALUES(?,?,?,?,?)",
+                    (inv["owner_id"], user["id"], inv["role"], inv["perms"], inv["perms2"]))
         con.execute("DELETE FROM invites WHERE code=?", (code,))
         return {"ownerId": inv["owner_id"]}
 
@@ -2147,6 +2193,8 @@ class Handler(BaseHTTPRequestHandler):
                 "properties": u["props"], "helpers": u["helpers"], "isAdmin": is_admin(u),
                 "disabled": sorted(disabled_set(u)), "maxProps": u["max_props"],
                 "email": u["email"], "activated": bool(u["activated_at"]), "countFrom": u["count_from"], "taxesEnabled": bool(u["taxes_enabled"]),
+                "authorized": is_authorized(con, u), "accountType": u["account_type"],
+                "helps": [r["name"] for r in con.execute("SELECT o.name FROM members m JOIN users o ON o.id=m.owner_id WHERE m.user_id=?", (u["id"],))],
                 "mustSetPin": bool(u["must_set_pin"]),
             } for u in con.execute(
                 "SELECT u.*, (SELECT COUNT(*) FROM properties p WHERE p.owner_id=u.id AND p.archived=0) AS props, "
@@ -2218,6 +2266,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not con.execute("SELECT 1 FROM plans WHERE id=?", (data["planId"],)).fetchone():
                     raise ApiError(400, "Ese plan no existe.")
                 con.execute("UPDATE users SET plan_id=? WHERE id=?", (data["planId"], uid))
+            if "accountType" in data:
+                t = data["accountType"]
+                if t not in ("owner", "authorized"):
+                    raise ApiError(400, "Tipo de cuenta no válido.")
+                if t == "authorized" and con.execute("SELECT 1 FROM properties WHERE owner_id=? AND archived=0", (uid,)).fetchone():
+                    raise ApiError(400, "Esta cuenta tiene inmuebles propios: no puede pasar a usuario autorizado.")
+                con.execute("UPDATE users SET account_type=? WHERE id=?", (t, uid))
             if "taxesEnabled" in data:
                 con.execute("UPDATE users SET taxes_enabled=? WHERE id=?", (1 if data["taxesEnabled"] else 0, uid))
             if data.get("activate"):

@@ -93,12 +93,18 @@ En `/admin`, botón **Ver** del usuario → **Borrar datos**:
 - **Contar desde:** fecha a partir de la cual cuentan los meses (por ejemplo, 1/1/2027). Los meses anteriores no aparecen ni cuentan como deuda.
 - La cuenta, el plan y las personas que le ayudan se mantienen. Para confirmar hay que escribir el correo del usuario. **No se puede deshacer**: haga antes una copia del volumen `/data`.
 
-## Permisos por usuario
+## Usuarios autorizados y permisos
 
-Hay tres apartados: **Pagos** (Inicio y Pendiente), **Facturas de suministros** e **Inmuebles e inquilinos**.
-
-- **El propietario** elige, para cada persona que invita, si en cada apartado «no lo ve», «solo puede ver» o «puede ver y anotar», y puede cambiarlo después en **Cuenta**. Así uno puede revisar los pagos y otro subir las facturas.
-- **El administrador**, en `/admin`, puede quitar apartados enteros a cualquier usuario registrado. Ese usuario deja de ver la pestaña y sus funciones, tanto en sus alquileres como en los de quien le haya invitado.
+- **Usuario autorizado:** la persona que entra por una invitación. Ve todos los alquileres de quien le invitó y **no tiene alquileres propios**; para tenerlos necesita una suscripción, y el superadmin lo cambia en `/admin` con «Pasar a propietario».
+- Las cuentas que ya existían y ayudan a alguien sin tener inmuebles propios cuentan como autorizadas. Las que tienen inmuebles propios siguen siendo de propietario (conservan sus alquileres y además ven los de quien les invitó).
+- **Permisos** (el propietario los marca al invitar y los cambia en Cuenta → «Cambiar permisos»). El autorizado siempre puede **ver** todo; los permisos habilitan las acciones:
+  - **Añadir inmuebles:** alta de inmuebles y gestión de inmuebles e inquilinos (cambios, cambio de inquilino, IPC, finalizar contrato, quitar).
+  - **Añadir facturas de suministros:** subirlas, enviarlas y marcarlas como cobradas.
+  - **Gestionar cobros:** anotar y quitar cobros, corregir importes y emitir facturas de alquiler.
+  - **Gestionar acuerdos de pago:** hacer acuerdos y anotar sus cuotas.
+  - **Contactar para reclamar los pagos:** botón Contactar (llamada, WhatsApp, correo) y envío del acuerdo por WhatsApp.
+- Los invitados anteriores a este cambio conservan sus permisos traducidos: «ver y anotar» en Pagos → cobros, acuerdos y contactar; en Suministros → añadir facturas; en Inmuebles → añadir inmuebles. Los permisos antiguos no se borran de la base de datos; los nuevos se guardan aparte en cuanto se cambian.
+- **El administrador**, en `/admin`, puede además quitar apartados enteros a cualquier usuario.
 
 El servidor comprueba los permisos en cada petición; no basta con ocultar la pestaña.
 
