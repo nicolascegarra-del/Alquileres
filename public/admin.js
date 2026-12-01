@@ -110,6 +110,60 @@
       .then(function (r) { ev.target.reset(); toast('Alta hecha. Correo enviado a ' + r.email + '.'); return load(); })
       .catch(function (e) { toast(e.message); });
   });
+  /* ---------- textos de los mensajes ---------- */
+  var EJEMPLO = { nombre: 'Luis', inquilino: 'Luis Gil', direccion: 'Calle Sol 3, 2º B', inmueble: 'Piso Centro', propietario: 'Óscar Nicolás',
+    deuda: 'el alquiler de octubre (400 €) y una factura de suministros (35 €)', total: '435 €', tipo: 'luz', fecha: '18/11/2026', importe: '45,30 €',
+    enlace: location.origin + '/factura/…', deuda_total: '1.200 €', cuota: '200 €', con_renta: ' además de la renta (600 € en total cada mes)',
+    desde: 'diciembre', hasta: 'mayo de 2027', pagado: '200 €', queda: '1.000 €', situacion: ' Lleva pagados 200 € y quedan 1.000 €.',
+    numero: '2027-A-0001', mes: 'enero de 2027' };
+  var PL = [], ultimo = null;
+  function rellena(t) { return String(t || '').replace(/\{(\w+)\}/g, function (m, k) { return EJEMPLO.hasOwnProperty(k) ? EJEMPLO[k] : m; }); }
+  function renderPlantillas() {
+    $('plantillas').innerHTML = PL.map(function (t) {
+      return '<form class="card stack plantilla" data-tpl="' + t.id + '" style="max-width:760px">' +
+        '<div class="topbar"><h3>' + esc(t.name) + '</h3>' + (t.custom ? '<span class="pill warn">Personalizado</span>' : '<span class="pill none">Original</span>') + '</div>' +
+        '<p class="muted">' + esc(t.channel) + '</p>' +
+        (t.hasSubject ? '<label class="f">Asunto<input type="text" name="subject" maxlength="300" value="' + esc(t.subject) + '"></label>' : '') +
+        '<label class="f">Texto<textarea name="body" rows="' + Math.min(12, Math.max(4, t.body.split('\n').length + 2)) + '">' + esc(t.body) + '</textarea></label>' +
+        (Object.keys(t.vars).length ? '<div class="vars">' + Object.keys(t.vars).map(function (k) {
+          return '<button type="button" class="var" data-var="' + k + '" title="' + esc(t.vars[k]) + '">{' + k + '}</button>';
+        }).join('') + '</div><details><summary class="muted">Qué es cada variable</summary><ul class="clean">' + Object.keys(t.vars).map(function (k) {
+          return '<li><b>{' + k + '}</b>: ' + esc(t.vars[k]) + '</li>'; }).join('') + '</ul></details>' : '') +
+        '<div class="msg previa"><b>Vista previa con datos de ejemplo:</b><br>' + vista(t.hasSubject ? t.subject : null, t.body) + '</div>' +
+        '<div class="btn-row"><button class="btn primary" type="submit">Guardar</button>' +
+        (t.custom ? '<button class="btn plain" type="button" data-restaurar="' + t.id + '">Restaurar el original</button>' : '<span></span>') + '</div></form>';
+    }).join('');
+  }
+  function vista(subject, body) {
+    return (subject != null ? '<b>Asunto:</b> ' + esc(rellena(subject)) + '<br><br>' : '') + esc(rellena(body)).replace(/\n/g, '<br>');
+  }
+  function cargaPlantillas() { return api('GET', '/api/admin/templates').then(function (r) { PL = r.templates; renderPlantillas(); }); }
+  $('plantillas').addEventListener('focusin', function (ev) { if (ev.target.name === 'subject' || ev.target.name === 'body') ultimo = ev.target; });
+  $('plantillas').addEventListener('input', function (ev) {
+    var f = ev.target.form; if (!f) return;
+    f.querySelector('.previa').innerHTML = '<b>Vista previa con datos de ejemplo:</b><br>' + vista(f.subject ? f.subject.value : null, f.body.value);
+  });
+  $('plantillas').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button'); if (!b) return;
+    var f = b.form || b.closest('form');
+    if (b.getAttribute('data-var')) {
+      var campo = ultimo && f.contains(ultimo) ? ultimo : f.body, ins = '{' + b.getAttribute('data-var') + '}';
+      var a = campo.selectionStart == null ? campo.value.length : campo.selectionStart, z = campo.selectionEnd == null ? a : campo.selectionEnd;
+      campo.value = campo.value.slice(0, a) + ins + campo.value.slice(z); campo.focus(); campo.selectionStart = campo.selectionEnd = a + ins.length;
+      campo.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    if (b.getAttribute('data-restaurar')) {
+      api('PUT', '/api/admin/templates/' + b.getAttribute('data-restaurar'), { reset: true }).then(cargaPlantillas).then(function () { toast('Texto original restaurado.'); })
+        .catch(function (e) { toast(e.message); });
+    }
+  });
+  $('plantillas').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var f = ev.target;
+    api('PUT', '/api/admin/templates/' + f.getAttribute('data-tpl'), { subject: f.subject ? f.subject.value : '', body: f.body.value })
+      .then(cargaPlantillas).then(function () { toast('Texto guardado.'); }).catch(function (e) { toast(e.message); });
+  });
+
   var IA = null;
   function renderIa(c) {
     IA = c;
@@ -148,6 +202,7 @@
   function load() {
     return Promise.all([api('GET', '/api/admin/overview'), api('GET', '/api/admin/smtp'), api('GET', '/api/admin/ai')]).then(function (r) {
       D = r[0]; $('panel').hidden = false; render(); renderSmtp(r[1]); renderIa(r[2]);
+      if (!PL.length) cargaPlantillas().catch(function (e) { toast(e.message); });
       var sel = $('alta-plan'), prev = sel.value;
       sel.innerHTML = D.plans.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('');
       if (prev) sel.value = prev;

@@ -115,6 +115,16 @@
     var n = arr.map(function (mo) { return mes(mo.ym); });
     return n.length > 1 ? n.slice(0, -1).join(', ') + ' y ' + n[n.length - 1] : n[0];
   }
+  /* Textos de WhatsApp / correo del móvil: plantillas que el superadmin puede cambiar en /admin. */
+  function plantilla(id, vals) {
+    var t = (S.data.templates || {})[id] || {}, f = function (x) {
+      return String(x || '').replace(/\{(\w+)\}/g, function (m, k) { return Object.prototype.hasOwnProperty.call(vals, k) ? vals[k] : m; });
+    };
+    return { subject: f(t.subject), body: f(t.body) };
+  }
+  function varsInq(p, c) {
+    return { nombre: c.tenant.split(' ')[0], inquilino: c.tenant, direccion: p.address, inmueble: nom(p), propietario: S.data.cartera.ownerName };
+  }
   /* Dirección para los enlaces que se envían: la pública configurada o, si no hay, la actual. */
   function base() { return (S.data && S.data.publicUrl) || location.origin; }
   function telLimpio(t) { var d = String(t).replace(/\D/g, ''); return d.length === 9 ? '34' + d : d; }
@@ -397,7 +407,8 @@
     if (x.d.length) partes.push('el alquiler de ' + listaMeses(x.d) + ' (' + eur(suma(x.d, 'falta')) + ')');
     if (x.u.length) partes.push((x.u.length === 1 ? 'una factura' : x.u.length + ' facturas') + ' de suministros (' + eur(suma(x.u, 'amount')) + ')');
     c.agreements.forEach(function (a) { var ea = estAc(a); if (!ea.done && !a.brokenAt && ea.thisMonth) partes.push('la cuota del acuerdo de pago (' + eur(ea.thisMonth) + ')'); });
-    var msg = partes.length ? 'Hola ' + c.tenant.split(' ')[0] + ', le recuerdo que tiene pendiente de pago ' + partes.join(' y ') + ' de ' + p.address + '. Gracias.' : '';
+    var tpl = partes.length ? plantilla('recordatorio', Object.assign(varsInq(p, c), { deuda: partes.join(' y '), total: eur(x.t) })) : null;
+    var msg = tpl ? tpl.body : '';
     var tel = telLimpio(c.phone);
     var h = '<button class="back" data-act="volver">‹ Volver</button>' +
       '<header class="stack"><h1>' + esc(c.tenant) + '</h1><p class="muted">' + esc(nom(p)) + (fuera ? ' · ya no vive aquí' : '') + '</p></header>' +
@@ -405,7 +416,7 @@
       (tel ? '<p class="phone">' + esc(c.phone) + '</p><div class="btn-row"><a class="btn" href="tel:+' + tel + '">Llamar</a>' +
         '<a class="btn" target="_blank" rel="noopener" href="https://wa.me/' + tel + (msg ? '?text=' + encodeURIComponent(msg) : '') + '">WhatsApp</a></div>'
         : '<p class="muted">No tiene apuntado su teléfono.</p>') +
-      (c.email ? '<a class="btn plain" href="mailto:' + encodeURIComponent(c.email) + (msg ? '?subject=' + encodeURIComponent('Pagos pendientes · ' + p.address) + '&body=' + encodeURIComponent(msg) : '') + '">Correo: ' + esc(c.email) + '</a>' : '') +
+      (c.email ? '<a class="btn plain" href="mailto:' + encodeURIComponent(c.email) + (msg ? '?subject=' + encodeURIComponent(tpl ? tpl.subject : '') + '&body=' + encodeURIComponent(msg) : '') + '">Correo: ' + esc(c.email) + '</a>' : '') +
       (msg ? '<p class="muted">Mensaje de recordatorio:</p><p class="msg">' + esc(msg) + '</p>' : '') + '</section>';
     if (cent(x.t) > 0) {
       h += '<section class="card"><h2>Lo que debe: ' + eur(x.t) + '</h2>' +
@@ -682,9 +693,8 @@
   /* ---------- facturas de suministros ---------- */
   function waFactura(u) {
     var p = prop(u.propertyId), c = contrato(p, u.contractId);
-    var txt = 'Hola ' + c.tenant.split(' ')[0] + ', le envío la factura de ' + tipo(u).toLowerCase() + ' de ' + p.address + ' con fecha ' + fechaC(u.billDate) +
-      ': ' + eur(u.amount) + '. Puede verla aquí: ' + base() + u.url + ' Queda pendiente de pago. Gracias.';
-    var asunto = 'Factura de ' + tipo(u).toLowerCase() + ' · ' + p.address + ' · ' + fechaC(u.billDate);
+    var t = plantilla('suministro_movil', Object.assign(varsInq(p, c), { tipo: tipo(u).toLowerCase(), fecha: fechaC(u.billDate), importe: eur(u.amount), enlace: base() + u.url }));
+    var txt = t.body, asunto = t.subject;
     return {
       txt: txt, c: c, href: 'https://wa.me/' + telLimpio(c.phone) + '?text=' + encodeURIComponent(txt),
       mail: 'mailto:' + encodeURIComponent(c.email || '') + '?subject=' + encodeURIComponent(asunto) + '&body=' + encodeURIComponent(txt)
@@ -898,9 +908,11 @@
   }
   function textoAcuerdo(a) {
     var e = estAc(a), renta = rentaEn(a.c, a.startYm);
-    return 'Hola ' + a.c.tenant.split(' ')[0] + ', como hemos acordado, la deuda de ' + eur(a.total) + ' de ' + a.p.address + ' se pagará con ' + eur(a.extra) + ' al mes' +
-      (renta ? ' además de la renta (' + eur(renta + a.extra) + ' en total cada mes)' : '') + ', desde ' + mes(a.startYm) + ' hasta ' + mes(e.endYm) + '.' +
-      (e.paid ? ' Lleva pagados ' + eur(e.paid) + ' y quedan ' + eur(e.left) + '.' : '') + ' Gracias.';
+    return plantilla('acuerdo', Object.assign(varsInq(a.p, a.c), {
+      deuda_total: eur(a.total), cuota: eur(a.extra), con_renta: renta ? ' además de la renta (' + eur(renta + a.extra) + ' en total cada mes)' : '',
+      desde: mes(a.startYm), hasta: mes(e.endYm), pagado: eur(e.paid), queda: eur(e.left),
+      situacion: e.paid ? ' Lleva pagados ' + eur(e.paid) + ' y quedan ' + eur(e.left) + '.' : ''
+    })).body;
   }
   function vAcuerdo(sc) {
     var a = S.ags[sc.aid];

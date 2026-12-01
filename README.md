@@ -144,6 +144,23 @@ En `/admin`, apartado **Correo para enviar las facturas (SMTP)**: servidor, puer
 - En el VPS, algunos proveedores bloquean el puerto 25; use 587 o 465.
 - Para que los correos no acaben en «no deseado», el dominio del remitente debe tener SPF y DKIM configurados con su proveedor de correo.
 
+## Textos de los mensajes (superadmin)
+
+En `/admin` → **Textos de los mensajes** se cambian **todos** los textos que envía la app. Cada uno tiene su asunto (si es un correo), su texto, las variables que admite (pulsándolas se insertan), una vista previa con datos de ejemplo y el botón **Restaurar el original**. Si se usa una variable que no existe en ese mensaje, no deja guardarlo.
+
+| Mensaje | Por dónde sale |
+|---|---|
+| Recordatorio de lo que debe un inquilino | WhatsApp o correo del móvil (botón Contactar) |
+| Factura de suministro desde el móvil | WhatsApp, correo del móvil o «Enviar el PDF como archivo» |
+| Condiciones de un acuerdo de pago | WhatsApp |
+| Factura de suministro por correo | Correo de la app, con el PDF |
+| Factura de alquiler por correo | Correo de la app, con el PDF (también la automática) |
+| Activación de la cuenta | Correo de la app |
+| Cuenta creada por el superadmin | Correo de la app |
+| Invitación a una persona sin cuenta | Correo de la app |
+| Invitación a una persona que ya tiene cuenta | Correo de la app |
+| Correo de prueba del SMTP | Correo de la app |
+
 ## IA para leer facturas
 
 En `/admin` → **IA para leer facturas**: proveedor, clave API y modelo (vacío = el recomendado), con botón **Probar**, que envía una factura de ejemplo y muestra lo que ha leído.

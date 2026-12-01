@@ -176,6 +176,9 @@ fieldset.pasados legend{font-weight:700;padding:0 .3rem}
 label.radio{display:grid;grid-template-columns:1.6rem minmax(0,1fr);gap:.5rem;align-items:start;cursor:pointer;padding:.3rem 0}
 label.radio input{width:1.2rem;height:1.2rem;margin:.15rem 0 0;accent-color:var(--accent)}
 label.radio small{display:block;color:var(--muted);font-size:.85rem}
+.vars{display:flex;flex-wrap:wrap;gap:.35rem}
+.vars .var{border:1px solid var(--accent);background:var(--accent-soft);color:var(--accent);border-radius:999px;padding:.15rem .6rem;font:inherit;font-size:.85rem;cursor:pointer}
+.plantilla textarea{min-height:5rem;font-size:.95rem}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.7rem}
 @media (max-width:760px){ .hero{grid-template-columns:1fr} }
 @media (prefers-reduced-motion: no-preference){ .btn,.row,.tab{transition:background-color .15s} }

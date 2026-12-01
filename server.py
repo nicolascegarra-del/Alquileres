@@ -402,6 +402,97 @@ def disabled_set(user):
 SMTP_KEYS = ("host", "port", "security", "user", "password", "from_addr", "from_name", "reply_to")
 
 
+# ---------- textos de los mensajes (editables por el superadmin) ----------
+# Cada plantilla: canal, si tiene asunto, texto por defecto y variables que admite ({variable} en el texto).
+V_INQ = {"nombre": "nombre de pila del inquilino", "inquilino": "nombre completo del inquilino",
+         "direccion": "dirección del inmueble", "inmueble": "nombre del inmueble", "propietario": "nombre del propietario"}
+TEMPLATES = {
+    "recordatorio": {
+        "name": "Recordatorio de lo que debe un inquilino", "channel": "WhatsApp o correo desde el móvil (botón Contactar)",
+        "subject": "Pagos pendientes · {direccion}",
+        "body": "Hola {nombre}, le recuerdo que tiene pendiente de pago {deuda} de {direccion}. Gracias.",
+        "vars": dict(V_INQ, deuda="lo que debe, en texto (por ejemplo «el alquiler de octubre (400 €) y una factura de suministros (35 €)»)",
+                     total="total que debe")},
+    "suministro_movil": {
+        "name": "Factura de suministro enviada desde el móvil", "channel": "WhatsApp, correo del móvil o «Enviar el PDF como archivo»",
+        "subject": "Factura de {tipo} · {direccion} · {fecha}",
+        "body": "Hola {nombre}, le envío la factura de {tipo} de {direccion} con fecha {fecha}: {importe}. Puede verla aquí: {enlace} Queda pendiente de pago. Gracias.",
+        "vars": dict(V_INQ, tipo="tipo de factura (luz, agua, gas…)", fecha="fecha de la factura", importe="importe",
+                     enlace="enlace para ver el PDF")},
+    "acuerdo": {
+        "name": "Condiciones de un acuerdo de pago", "channel": "WhatsApp (botón «Enviar el acuerdo por WhatsApp»)",
+        "subject": None,
+        "body": "Hola {nombre}, como hemos acordado, la deuda de {deuda_total} de {direccion} se pagará con {cuota} al mes{con_renta}, "
+                "desde {desde} hasta {hasta}.{situacion} Gracias.",
+        "vars": dict(V_INQ, deuda_total="deuda del acuerdo", cuota="cuota mensual para la deuda",
+                     con_renta="«además de la renta (X € en total cada mes)» si sigue viviendo allí; vacío si no",
+                     desde="primer mes", hasta="último mes", pagado="lo que lleva pagado", queda="lo que queda",
+                     situacion="«Lleva pagados X y quedan Y.» si ya ha pagado algo; vacío si no")},
+    "suministro_correo": {
+        "name": "Factura de suministro enviada por correo", "channel": "Correo de la app (con el PDF adjunto)",
+        "subject": "Factura de {tipo} · {direccion} · {fecha}",
+        "body": "Hola {nombre},\n\nLe envío la factura de {tipo} de {direccion} con fecha {fecha}, por importe de {importe}. "
+                "La tiene adjunta en PDF.\n\nQueda pendiente de pago.\n\nUn saludo,\n{propietario}",
+        "vars": dict(V_INQ, tipo="tipo de factura (luz, agua, gas…)", fecha="fecha de la factura", importe="importe")},
+    "alquiler_correo": {
+        "name": "Factura de alquiler enviada por correo", "channel": "Correo de la app (con el PDF adjunto; también la automática)",
+        "subject": "Factura {numero} · alquiler de {mes} · {direccion}",
+        "body": "Hola {nombre},\n\nLe envío la factura {numero} del alquiler de {direccion} correspondiente a {mes}, "
+                "por un total de {total}. La tiene adjunta en PDF.\n\nUn saludo,\n{propietario}",
+        "vars": dict(V_INQ, numero="número de factura", mes="mes facturado", total="total de la factura")},
+    "activacion": {
+        "name": "Activación de la cuenta al registrarse", "channel": "Correo de la app",
+        "subject": "Active su cuenta de KLYP Alquileres",
+        "body": "Hola {nombre},\n\nGracias por crear su cuenta en KLYP Alquileres. Para activarla, pulse este enlace:\n\n{enlace}\n\n"
+                "El enlace vale 48 horas. Si no ha sido usted quien ha creado la cuenta, no haga nada: sin activarla no se puede usar.\n\n"
+                "Un saludo,\nKLYP Alquileres",
+        "vars": {"nombre": "nombre de pila", "enlace": "enlace para activar la cuenta"}},
+    "alta_admin": {
+        "name": "Cuenta creada por el superadmin", "channel": "Correo de la app",
+        "subject": "Su cuenta de KLYP Alquileres",
+        "body": "Hola {nombre},\n\nLe hemos creado una cuenta en KLYP Alquileres para llevar sus alquileres. "
+                "Pulse este enlace para crear su contraseña y entrar:\n\n{enlace}\n\nEl enlace vale 7 días.\n\nUn saludo,\nKLYP Alquileres",
+        "vars": {"nombre": "nombre de pila", "enlace": "enlace para crear la contraseña"}},
+    "invitacion_nueva": {
+        "name": "Invitación a una persona sin cuenta", "channel": "Correo de la app",
+        "subject": "{propietario} le invita a KLYP Alquileres",
+        "body": "Hola {nombre},\n\n{propietario} le ha dado acceso a sus alquileres en KLYP Alquileres.\n\n"
+                "Pulse este enlace para crear su contraseña y entrar:\n\n{enlace}\n\nEl enlace vale 7 días.\n\nUn saludo,\nKLYP Alquileres",
+        "vars": {"nombre": "nombre de pila de la persona invitada", "propietario": "quien invita", "enlace": "enlace de la invitación"}},
+    "invitacion_existente": {
+        "name": "Invitación a una persona que ya tiene cuenta", "channel": "Correo de la app",
+        "subject": "{propietario} le invita a KLYP Alquileres",
+        "body": "Hola {nombre},\n\n{propietario} le ha dado acceso a sus alquileres en KLYP Alquileres.\n\n"
+                "Pulse este enlace y entre con su clave de siempre para aceptarlo:\n\n{enlace}\n\nEl enlace vale 7 días.\n\nUn saludo,\nKLYP Alquileres",
+        "vars": {"nombre": "nombre de pila de la persona invitada", "propietario": "quien invita", "enlace": "enlace de la invitación"}},
+    "prueba": {
+        "name": "Correo de prueba del SMTP", "channel": "Correo de la app (botón «Enviar prueba» de /admin)",
+        "subject": "Prueba de correo de KLYP Alquileres",
+        "body": "Si lee esto, el envío de correos de KLYP Alquileres funciona.\n\nLas facturas y los avisos se enviarán desde esta dirección.",
+        "vars": {}},
+}
+# Las que se rellenan en el móvil (WhatsApp y correo del propio móvil) se mandan a la app.
+CLIENT_TEMPLATES = ("recordatorio", "suministro_movil", "acuerdo")
+
+
+def template(con, tid):
+    """(asunto, texto) de una plantilla: el personalizado por el superadmin o, si no hay, el original."""
+    t = TEMPLATES[tid]
+    custom = {r["key"].rsplit("_", 1)[1]: r["value"] for r in
+              con.execute("SELECT key, value FROM settings WHERE key IN (?, ?)", (f"tpl_{tid}_subject", f"tpl_{tid}_body"))}
+    return custom.get("subject") or t["subject"], custom.get("body") or t["body"]
+
+
+def fill(text_, values):
+    """Sustituye {variable} por su valor. Lo que no sea una variable conocida se deja tal cual."""
+    return re.sub(r"\{(\w+)\}", lambda m: str(values[m.group(1)]) if m.group(1) in values else m.group(0), text_ or "")
+
+
+def render(con, tid, values):
+    subject, body = template(con, tid)
+    return fill(subject, values), fill(body, values)
+
+
 def smtp_config(con):
     cfg = {k: "" for k in SMTP_KEYS}
     for r in con.execute("SELECT key, value FROM settings WHERE key LIKE 'smtp_%'"):
@@ -619,10 +710,10 @@ def email_invoice(con, inv):
         with open(os.path.join(UPLOADS, inv["file"]), "rb") as f:
             pdf = f.read()
         mes = f"{MESES[inv['ym'] % 12]} de {inv['ym'] // 12}"
-        send_mail(cfg, c["email"], f"Factura {invoice_ref(inv)} · alquiler de {mes} · {prop['address']}",
-                  f"Hola {c['tenant'].split()[0]},\n\nLe envío la factura {invoice_ref(inv)} del alquiler de {prop['address']} "
-                  f"correspondiente a {mes}, por un total de {eur_txt(inv['total'])}. La tiene adjunta en PDF.\n\n"
-                  f"Un saludo,\n{owner['fiscal_name'] or owner['name']}", pdf, f"factura-{invoice_ref(inv)}.pdf")
+        subject, body = render(con, "alquiler_correo", {
+            "nombre": c["tenant"].split()[0], "inquilino": c["tenant"], "direccion": prop["address"], "inmueble": prop["alias"] or prop["address"],
+            "propietario": owner["fiscal_name"] or owner["name"], "numero": invoice_ref(inv), "mes": mes, "total": eur_txt(inv["total"])})
+        send_mail(cfg, c["email"], subject, body, pdf, f"factura-{invoice_ref(inv)}.pdf")
     except ApiError as e:
         con.execute("UPDATE rent_invoices SET email_error=? WHERE id=?", (e.msg, inv["id"]))
         raise
@@ -1246,20 +1337,16 @@ class Handler(BaseHTTPRequestHandler):
         proto = self.headers.get("X-Forwarded-Proto", "").split(",")[0].strip() or "http"
         return f"{proto}://{self.headers.get('Host') or 'localhost'}"
 
-    def send_activation(self, cfg, name, email, token, create=False):
+    def send_activation(self, cfg, name, email, token, create=False, con=None):
         link = f"{self.base_url()}/app?activar={token}"
-        if create:
-            send_mail(cfg, email, "Su cuenta de KLYP Alquileres",
-                      f"Hola {name.split()[0]},\n\nLe hemos creado una cuenta en KLYP Alquileres para llevar sus alquileres. "
-                      f"Pulse este enlace para crear su contraseña y entrar:\n\n{link}\n\nEl enlace vale 7 días.\n\n"
-                      "Un saludo,\nKLYP Alquileres")
-            return
-        send_mail(cfg, email, "Active su cuenta de KLYP Alquileres",
-                  f"Hola {name.split()[0]},\n\n"
-                  "Gracias por crear su cuenta en KLYP Alquileres. Para activarla, pulse este enlace:\n\n"
-                  f"{link}\n\n"
-                  "El enlace vale 48 horas. Si no ha sido usted quien ha creado la cuenta, no haga nada: sin activarla no se puede usar.\n\n"
-                  "Un saludo,\nKLYP Alquileres")
+        own = con is None
+        con = con or db()
+        try:
+            subject, body = render(con, "alta_admin" if create else "activacion", {"nombre": name.split()[0], "enlace": link})
+        finally:
+            if own:
+                con.close()
+        send_mail(cfg, email, subject, body)
 
     def register(self, con, data):
         """Alta de cuenta: queda pendiente hasta que se pulsa el enlace que se envía por correo."""
@@ -1288,7 +1375,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(429, "Demasiados intentos. Espere 15 minutos y pruebe otra vez.")
         token = secrets.token_urlsafe(32)
         # Primero el correo: si no se puede enviar, no se crea la cuenta.
-        self.send_activation(cfg, name, email, token)
+        self.send_activation(cfg, name, email, token, con=con)
         note_fail(key)
         for o in olds:  # cuentas que se crearon con estos datos y nunca se activaron
             con.execute("DELETE FROM activations WHERE user_id=?", (o["id"],))
@@ -1337,7 +1424,7 @@ class Handler(BaseHTTPRequestHandler):
         """Envía un enlace nuevo de activación (el anterior deja de valer)."""
         token = secrets.token_urlsafe(32)
         create = bool(user["must_set_pin"])
-        self.send_activation(cfg, user["name"], user["email"], token, create)
+        self.send_activation(cfg, user["name"], user["email"], token, create, con)
         old = con.execute("SELECT invite FROM activations WHERE user_id=?", (user["id"],)).fetchone()
         con.execute("INSERT OR REPLACE INTO activations(user_id, token_hash, expires_at, invite) VALUES(?,?,?,?)",
                     (user["id"], hashlib.sha256(token.encode()).hexdigest(),
@@ -1501,7 +1588,8 @@ class Handler(BaseHTTPRequestHandler):
         out = {"user": user_json(user), "today": today,
                "cartera": {"ownerId": owner_id, "ownerName": owner["name"], "role": role, "perms": lv},
                "carteras": carteras, "plan": owner_plan(con, owner_id), "properties": props,
-               "utilities": utilities, "taxes": bool(owner["taxes_enabled"]), "mailReady": smtp_ready(smtp_config(con)), "aiReady": ai_ready(ai_config(con)), "publicUrl": PUBLIC_URL, "helpers": [], "invites": []}
+               "utilities": utilities, "taxes": bool(owner["taxes_enabled"]),
+               "templates": {t: dict(zip(("subject", "body"), template(con, t))) for t in CLIENT_TEMPLATES}, "mailReady": smtp_ready(smtp_config(con)), "aiReady": ai_ready(ai_config(con)), "publicUrl": PUBLIC_URL, "helpers": [], "invites": []}
         if role == "owner":
             out["fiscal"] = dict({"name": owner["fiscal_name"], "nif": owner["fiscal_nif"], "series": owner["invoice_series"] or "A"},
                                  **{k: owner["fiscal_" + k] for k in FISCAL})
@@ -1927,18 +2015,18 @@ class Handler(BaseHTTPRequestHandler):
         if not c["email"]:
             raise ApiError(400, f"No tiene apuntado el correo de {c['tenant']}. Añádalo en la ficha del inmueble, en «Inquilinos».")
         p = con.execute("SELECT * FROM properties WHERE id=?", (u["property_id"],)).fetchone()
-        owner = con.execute("SELECT name FROM users WHERE id=?", (owner_id,)).fetchone()
+        owner = con.execute("SELECT name, fiscal_name FROM users WHERE id=?", (owner_id,)).fetchone()
         kind = {"luz": "luz", "agua": "agua"}.get(u["kind"], u["label"].lower())
         when = "/".join(str(int(x)) for x in reversed(u["bill_date"].split("-")))
         amount = f"{u['amount'] / 100:,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")
         with open(os.path.join(UPLOADS, u["file"]), "rb") as f:
             pdf = f.read()
-        body = (f"Hola {c['tenant'].split()[0]},\n\n"
-                f"Le envío la factura de {kind} de {p['address']} con fecha {when}, por importe de {amount} €. "
-                "La tiene adjunta en PDF.\n\nQueda pendiente de pago.\n\nUn saludo,\n" + owner["name"])
+        subject, body = render(con, "suministro_correo", {
+            "nombre": c["tenant"].split()[0], "inquilino": c["tenant"], "direccion": p["address"], "inmueble": p["alias"] or p["address"],
+            "propietario": owner["fiscal_name"] or owner["name"], "tipo": kind, "fecha": when, "importe": amount + " €"})
         today = date.today().isoformat()
         try:
-            send_mail(cfg, c["email"], f"Factura de {kind} · {p['address']} · {when}", body, pdf,
+            send_mail(cfg, c["email"], subject, body, pdf,
                       f"factura-{re.sub(r'[^a-z0-9]+', '-', kind) or 'suministro'}-{u['bill_date']}.pdf")
         except ApiError as e:
             con.execute("UPDATE utilities SET email_error=? WHERE id=?", (e.msg, u["id"]))
@@ -1986,11 +2074,9 @@ class Handler(BaseHTTPRequestHandler):
         token = secrets.token_urlsafe(32)
         exists = con.execute("SELECT 1 FROM users WHERE email=? OR phone=?", (email, email)).fetchone()
         link = f"{self.base_url()}/app?invitacion={token}"
-        send_mail(cfg, email, f"{owner['name']} le invita a KLYP Alquileres",
-                  f"Hola {name.split()[0]},\n\n{owner['name']} le ha dado acceso a sus alquileres en KLYP Alquileres.\n\n"
-                  + ("Pulse este enlace y entre con su clave de siempre para aceptarlo:\n\n" if exists else
-                     "Pulse este enlace para crear su contraseña y entrar:\n\n")
-                  + f"{link}\n\nEl enlace vale 7 días.\n\nUn saludo,\nKLYP Alquileres")
+        subject, body = render(con, "invitacion_existente" if exists else "invitacion_nueva",
+                               {"nombre": name.split()[0], "propietario": owner["name"], "enlace": link})
+        send_mail(cfg, email, subject, body)
         con.execute("UPDATE invites SET token_hash=?, expires_at=? WHERE code=?",
                     (hashlib.sha256(token.encode()).hexdigest(), int(time.time()) + INVITE_SECONDS, code))
         return {"email": email}
@@ -2071,6 +2157,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.admin_smtp(con, m, seg[1:], data)
         if seg[:1] == ["ai"]:
             return self.admin_ai(con, m, seg[1:], data)
+        if seg[:1] == ["templates"]:
+            return self.admin_templates(con, m, seg[1:], data)
         if m == "GET" and len(seg) == 3 and seg[0] == "users" and seg[2] == "properties":
             uid = self.int_seg(seg, 1)
             today = date.today().isoformat()
@@ -2226,6 +2314,39 @@ class Handler(BaseHTTPRequestHandler):
                 pass
         return {"properties": 0 if mode == "todo" else len(props), "contracts": 0 if mode == "todo" else len(cids)}
 
+    def admin_templates(self, con, m, seg, data):
+        if m == "GET" and not seg:
+            out = []
+            for tid, t in TEMPLATES.items():
+                subject, body = template(con, tid)
+                out.append({"id": tid, "name": t["name"], "channel": t["channel"], "hasSubject": t["subject"] is not None,
+                            "subject": subject if t["subject"] is not None else None, "body": body,
+                            "defaultSubject": t["subject"], "defaultBody": t["body"], "vars": t["vars"],
+                            "custom": body != t["body"] or (t["subject"] is not None and subject != t["subject"])})
+            return {"templates": out}
+        if m == "PUT" and len(seg) == 1 and seg[0] in TEMPLATES:
+            tid, t = seg[0], TEMPLATES[seg[0]]
+            if data.get("reset"):
+                con.execute("DELETE FROM settings WHERE key IN (?, ?)", (f"tpl_{tid}_subject", f"tpl_{tid}_body"))
+                return None
+            subject = str(data.get("subject") or "").strip()[:300] if t["subject"] is not None else ""
+            body = str(data.get("body") or "").replace("\r\n", "\n").strip()[:5000]
+            if not body:
+                raise ApiError(400, "El texto no puede quedar vacío. Para volver al original, pulse «Restaurar el original».")
+            if t["subject"] is not None and not subject:
+                raise ApiError(400, "El asunto no puede quedar vacío.")
+            malas = sorted({v for v in re.findall(r"\{(\w+)\}", subject + body) if v not in t["vars"]})
+            if malas:
+                raise ApiError(400, "Estas variables no existen en este mensaje: " + ", ".join("{" + v + "}" for v in malas) +
+                               ". Use solo las de la lista.")
+            for k, v, default in (("subject", subject, t["subject"]), ("body", body, t["body"])):
+                if v and v != default:
+                    con.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?,?)", (f"tpl_{tid}_{k}", v))
+                else:
+                    con.execute("DELETE FROM settings WHERE key=?", (f"tpl_{tid}_{k}",))
+            return None
+        raise ApiError(404, "No encontrado.")
+
     def admin_ai(self, con, m, seg, data):
         cfg = ai_config(con)
         if m == "GET" and not seg:
@@ -2289,8 +2410,7 @@ class Handler(BaseHTTPRequestHandler):
             to = text(data, "to", 200, "Escriba a qué correo enviar la prueba.")
             if not smtp_ready(cfg):
                 raise ApiError(400, "Guarde primero los datos del servidor de correo.")
-            send_mail(cfg, to, "Prueba de correo de KLYP Alquileres",
-                      "Si lee esto, el envío de correos de KLYP Alquileres funciona.\n\nLas facturas de suministros se enviarán desde esta dirección.")
+            send_mail(cfg, to, *render(con, "prueba", {}))
             return None
         raise ApiError(404, "No encontrado.")
 
