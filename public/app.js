@@ -292,13 +292,12 @@
     return S.periodo === '3m' ? [h.ym - 2, h.ym] : S.periodo === 'anio' ? [h.y * 12, h.ym] : [h.ym, h.ym];
   }
   function vInicio() {
-    var h = hoy(), r = rango(), ps = S.data.properties, prev = 0, cob = 0, efe = 0, ban = 0, otro = 0, venc = 0, acu = 0, falta = [];
+    var h = hoy(), r = rango(), ps = S.data.properties, prev = 0, cob = 0, efe = 0, ban = 0, otro = 0, venc = 0, acu = 0;
     var head = '<header class="stack"><h1>Inicio</h1>' +
       (S.data.carteras.length > 1 ? '<p class="muted">Alquileres de ' + esc(S.data.cartera.ownerName) + '</p>' : '') + '</header>';
     if (!ps.length) return head + vacio();
     ps.forEach(function (p) {
       p.months.forEach(function (mo) {
-        if (mo.ym === h.ym && mo.falta > 0 && !mo.agreementId) falta.push({ p: p, mo: mo });
         if (mo.ym < r[0] || mo.ym > r[1] || mo.agreementId) return;
         prev += mo.rent;
         mo.receipts.forEach(function (x) {
@@ -311,28 +310,39 @@
     Object.keys(S.ags).forEach(function (k) {
       S.ags[k].payments.forEach(function (x) { var ym = ymDe(x.paidOn); if (ym >= r[0] && ym <= r[1]) acu += x.amount; });
     });
+    /* Suministros: facturas con fecha dentro del periodo. */
+    var sf = 0, sc = 0, sp = 0, sn = 0, verSum = lv('suministros') >= 1;
+    if (verSum) {
+      S.data.utilities.forEach(function (u) {
+        var ym = ymDe(u.billDate);
+        if (ym < r[0] || ym > r[1]) return;
+        sn++; sf += u.amount;
+        if (u.paidOn) sc += u.amount; else if (!u.agreementId) sp += u.amount;
+      });
+    }
     var pend = Math.max(0, prev - cob), pct = prev ? Math.min(100, Math.round(cob / prev * 100)) : 0;
     var titulo = S.periodo === '3m' ? 'De ' + mes(r[0]) + ' a ' + mes(r[1]) : S.periodo === 'anio' ? 'Año ' + h.y + ' hasta hoy' : mes(h.ym, true) + ' ' + h.y;
-    var anteriores = 0;
-    ps.forEach(function (p) { deuda(p).forEach(function (mo) { if (mo.ym < r[0]) anteriores += mo.falta; }); });
+    var kv = function (k, v, cls) { return '<div class="kv"><span>' + k + '</span><b class="r' + (cls ? ' ' + cls : '') + '">' + eur(v) + '</b></div>'; };
     return head +
       '<div class="seg seg3">' + [['mes', 'Este mes'], ['3m', 'Últimos 3 meses'], ['anio', 'Año en curso']].map(function (o) {
         return '<button data-act="periodo" data-v="' + o[0] + '" aria-pressed="' + (S.periodo === o[0]) + '">' + o[1] + '</button>';
       }).join('') + '</div>' +
-      '<section class="summary" aria-label="Resumen"><p class="muted">' + titulo + '</p>' +
+      '<section class="summary" aria-label="Total"><p class="muted">' + titulo + '</p>' +
+      '<div class="cifras"><div><p class="muted">Total cobrado</p><p class="big">' + eur(cob + sc + acu) + '</p></div>' +
+      '<div><p class="muted">Pendiente</p><p class="big' + (pend + sp ? ' red' : '') + '">' + eur(pend + sp) + '</p></div></div></section>' +
+      '<section class="summary" aria-label="Alquileres"><h2>Alquileres</h2>' +
       '<div class="cifras"><div><p class="muted">Cobrado</p><p class="big">' + eur(cob) + '</p></div>' +
       '<div><p class="muted">Pendiente</p><p class="big' + (pend ? ' red' : '') + '">' + eur(pend) + '</p></div></div>' +
       '<div class="bar"><span style="width:' + pct + '%"></span></div>' +
-      '<div class="kv"><span>Previsto</span><b class="r">' + eur(prev) + '</b></div>' +
-      '<div class="kv"><span>Cobrado en efectivo</span><b class="r">' + eur(efe) + '</b></div>' +
-      '<div class="kv"><span>Cobrado por banco</span><b class="r">' + eur(ban) + '</b></div>' +
-      (otro ? '<div class="kv"><span>Cobrado sin indicar cómo</span><b class="r">' + eur(otro) + '</b></div>' : '') +
-      (venc ? '<div class="kv"><span>De lo pendiente, ya vencido</span><b class="r red">' + eur(venc) + '</b></div>' : '') +
-      (acu ? '<div class="kv"><span>Cuotas de acuerdos cobradas</span><b class="r">' + eur(acu) + '</b></div>' : '') + '</section>' +
-      '<section class="stack"><h2>Falta por cobrar en ' + mes(h.ym) + '</h2>' +
-      (falta.length ? '<div class="list">' + falta.map(function (x) { return filaCobro(x.p, x.mo); }).join('') + '</div>'
-        : '<p class="muted">Todo lo de este mes está cobrado.</p>') + '</section>' +
-      (anteriores > 0.004 ? '<button class="btn" data-act="tab" data-tab="pendiente">Pendiente de meses anteriores: ' + eur(anteriores) + '</button>' : '');
+      kv('Previsto', prev) + kv('Cobrado en efectivo', efe) + kv('Cobrado por banco', ban) + (otro ? kv('Cobrado sin indicar cómo', otro) : '') +
+      (venc ? kv('De lo pendiente, ya vencido', venc, 'red') : '') + (acu ? kv('Cuotas de acuerdos de pago cobradas', acu) : '') + '</section>' +
+      (verSum ? '<section class="summary" aria-label="Suministros"><h2>Suministros</h2>' +
+        '<div class="cifras"><div><p class="muted">Cobrado</p><p class="big">' + eur(sc) + '</p></div>' +
+        '<div><p class="muted">Pendiente</p><p class="big' + (sp ? ' red' : '') + '">' + eur(sp) + '</p></div></div>' +
+        kv('Facturado (' + sn + (sn === 1 ? ' factura' : ' facturas') + ')', sf) + (sf - sc - sp > 0.004 ? kv('En acuerdos de pago', sf - sc - sp) : '') + '</section>' : '') +
+      '<section class="card"><h2>Informe anual en PDF</h2><p class="muted">Resumen del año con gráficos: lo cobrado de alquileres y suministros, lo pendiente, la deuda, la ocupación y el detalle por inmueble.</p>' +
+      '<div class="grid2"><label class="f">Año<select id="inf-year">' + [h.y, h.y - 1].map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select></label>' +
+      '<a class="btn primary" id="inf-link" style="align-self:end" download href="/api/report?year=' + h.y + '&cartera=' + encodeURIComponent(S.cartera || '') + '">Descargar el informe</a></div></section>';
   }
   function filaAcuerdo(a) {
     var e = estAc(a);
@@ -384,7 +394,7 @@
             }).join('') +
             x.u.map(function (u) {
               return '<div class="kv"><span><b>Factura de ' + esc(tipo(u).toLowerCase()) + '</b><br>' + eur(u.amount) + ' · ' + fechaC(u.billDate) + '</span>' +
-                (can('suministros') ? '<button class="btn mini" data-act="factura-pagada" data-id="' + u.id + '">Cobrada</button>' : '') + '</div>';
+                (can('suministros') ? '<button class="btn mini" data-act="factura-pagada" data-id="' + u.id + '">Cobrar</button>' : '') + '</div>';
             }).join('') +
             x.ags.map(function (a) {
               var e = estAc(a);
@@ -533,7 +543,7 @@
         var cu = contrato(p, u.contractId);
         return '<div class="kv"><span><b>' + esc(tipo(u)) + '</b> · ' + eur(u.amount) + '<br><span class="muted">' + fechaC(u.billDate) +
           (cu && cu !== c ? ' · ' + esc(cu.tenant) : '') + (u.sentAt ? '' : ' · sin enviar') + '</span></span>' +
-          (can('suministros') ? '<button class="btn mini" data-act="factura-pagada" data-id="' + u.id + '">Cobrada</button>' : '') + '</div>';
+          (can('suministros') ? '<button class="btn mini" data-act="factura-pagada" data-id="' + u.id + '">Cobrar</button>' : '') + '</div>';
       }).join('') : '<p class="muted">Ninguna.</p>') +
         (function () {
           var r = resumenFacturas(S.data.utilities.filter(function (x) { return x.propertyId === id; }));
@@ -744,7 +754,7 @@
         (u.paidOn ? '' : botonesEnvio(u, !u.sentAt)) +
         '<div class="btn-row"><a class="btn" target="_blank" rel="noopener" href="' + u.url + '">Ver el PDF</a>' +
         (edit ? (u.paidOn ? '<button class="btn plain" data-act="factura-impagada" data-id="' + u.id + '">Quitar el cobro</button>'
-          : '<button class="btn" data-act="factura-pagada" data-id="' + u.id + '">Cobrada</button>') : '<span></span>') + '</div>' +
+          : '<button class="btn" data-act="factura-pagada" data-id="' + u.id + '">Cobrar</button>') : '<span></span>') + '</div>' +
         (edit ? (S.confirm === 'u' + u.id
           ? '<p class="err">¿Seguro que quiere borrar esta factura?</p><div class="btn-row"><button class="btn danger" data-act="borrar-factura-si" data-id="' + u.id + '">Sí, borrarla</button>' +
           '<button class="btn plain" data-act="borrar-no">No, dejarla</button></div>'
@@ -1276,6 +1286,7 @@
     if (/^ac-/.test(t.id)) { previa(); return; }
     if (/^con-(iva|irpf)$/.test(t.id)) { totalContrato(); return; }
     if (t.id === 'con-inicio') { pasados(); return; }
+    if (t.id === 'inf-year') { document.getElementById('inf-link').href = '/api/report?year=' + t.value + '&cartera=' + encodeURIComponent(S.cartera || ''); return; }
     if (t.id === 'tax-year' || t.id === 'tax-q') { S.taxYear = Number(document.getElementById('tax-year').value); S.taxQ = Number(document.getElementById('tax-q').value); render(false); return; }
     if (t.id === 'fac-filtro') { S.facProp = Number(t.value); render(false); return; }
     if ((t.id === 'fac-foto' || t.id === 'fac-archivo') && t.files && t.files.length) { S.fac.leer = true; añadirDoc([].slice.call(t.files)); t.value = ''; return; }

@@ -277,6 +277,7 @@ def init_db():
                             ("users", "fiscal_address", "TEXT NOT NULL DEFAULT ''"), ("users", "invoice_series", "TEXT NOT NULL DEFAULT 'A'"),
                             ("contracts", "count_from", "TEXT"),
                             ("members", "perms2", "TEXT"), ("invites", "perms2", "TEXT"), ("users", "account_type", "TEXT NOT NULL DEFAULT ''"), ("users", "taxes_enabled", "INTEGER NOT NULL DEFAULT 0"),
+                            ("users", "taxes_off", "INTEGER NOT NULL DEFAULT 0"),
                             ("users", "fiscal_street", "TEXT NOT NULL DEFAULT ''"),
                             ("users", "fiscal_number", "TEXT NOT NULL DEFAULT ''"),
                             ("users", "fiscal_zip", "TEXT NOT NULL DEFAULT ''"),
@@ -576,32 +577,50 @@ def owner_plan(con, owner_id):
 
 
 class PdfDoc:
-    """PDF de una página A4 con texto y líneas, sin librerías. Texto en WinAnsi (acentos y €)."""
+    """PDF A4 con texto, líneas y rectángulos de color, de una o varias páginas, sin librerías. Texto en WinAnsi (acentos y €)."""
 
     def __init__(self):
-        self.ops = []
+        self.pages = [[]]
+
+    @property
+    def ops(self):
+        return self.pages[-1]
+
+    def new_page(self):
+        self.pages.append([])
 
     @staticmethod
     def _s(t):
         b = str(t).encode("cp1252", "replace")
         return b.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
 
-    def text(self, x, y, t, size=10, bold=False, right=False):
-        if right:  # alinea a la derecha (aproximado: ancho medio de Helvetica)
-            x -= len(str(t)) * size * 0.5
-        self.ops.append(b"BT /F%d %d Tf %.1f %.1f Td (" % (2 if bold else 1, size, x, y) + self._s(t) + b") Tj ET")
+    def text(self, x, y, t, size=10, bold=False, right=False, color=None, center=False):
+        w = len(str(t)) * size * 0.5  # ancho aproximado de Helvetica
+        if right:
+            x -= w
+        elif center:
+            x -= w / 2
+        col = b"%.3f %.3f %.3f rg " % color if color else b""
+        self.ops.append(b"BT " + col + b"/F%d %d Tf %.1f %.1f Td (" % (2 if bold else 1, size, x, y) + self._s(t) + b") Tj ET" +
+                        (b" 0 g" if color else b""))
 
-    def line(self, x1, y1, x2, y2, w=0.5):
-        self.ops.append(b"%.1f w %.1f %.1f m %.1f %.1f l S" % (w, x1, y1, x2, y2))
+    def line(self, x1, y1, x2, y2, w=0.5, color=None):
+        col = b"%.3f %.3f %.3f RG " % color if color else b""
+        self.ops.append(col + b"%.1f w %.1f %.1f m %.1f %.1f l S" % (w, x1, y1, x2, y2) + (b" 0 G" if color else b""))
+
+    def rect(self, x, y, w, h, color):
+        self.ops.append(b"%.3f %.3f %.3f rg %.1f %.1f %.1f %.1f re f 0 g" % (color + (x, y, w, h)))
 
     def bytes(self):
-        content = b"\n".join(self.ops)
+        n = len(self.pages)
         objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
-                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>",
+                b"<< /Type /Pages /Kids [" + b" ".join(b"%d 0 R" % (5 + 2 * i) for i in range(n)) + b"] /Count %d >>" % n,
                 b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
-                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
-                b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream"]
+                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"]
+        for i, ops in enumerate(self.pages):
+            content = b"\n".join(ops)
+            objs.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents %d 0 R >>" % (6 + 2 * i))
+            objs.append(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
         out, offs = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n"), []
         for i, o in enumerate(objs, 1):
             offs.append(len(out))
@@ -787,6 +806,154 @@ def scheduler():
         except Exception:
             traceback.print_exc()
         time.sleep(3600)
+
+
+# ---------- informe anual ----------
+AZUL, VERDE, ROJO, GRIS, CLARO, TINTA = (0.165, 0.247, 0.616), (0.114, 0.42, 0.243), (0.68, 0.16, 0.13), (0.35, 0.39, 0.46), (0.91, 0.93, 0.96), (0.09, 0.12, 0.18)
+
+
+def annual_report(st, owner, year, utils, invs):
+    """Genera el PDF del informe anual a partir del estado de la cartera (el mismo que ve la app)."""
+    today = date.fromisoformat(st["today"])
+    now = today.year * 12 + today.month - 1
+    y0, y1 = year * 12, min(year * 12 + 11, now)
+    meses = list(range(y0, y1 + 1)) if y1 >= y0 else []
+    c = lambda v: int(round(v * 100))
+    prev, cob = {ym: 0 for ym in range(y0, y0 + 12)}, {ym: 0 for ym in range(y0, y0 + 12)}
+    metodo = {"efectivo": 0, "banco": 0, "": 0}
+    filas, deuda, acu_year, vencido = [], 0, 0, 0
+    ocup_total = ocup_si = 0
+    for p in st["properties"]:
+        fp = {"name": p["alias"] or p["address"], "prev": 0, "cob": 0, "pend": 0, "meses": 0, "sf": 0, "sc": 0}
+        con_inq = set()
+        for ct in p["contracts"]:
+            for a in ct["agreements"]:
+                pagado = sum(c(x["amount"]) for x in a["payments"])
+                deuda += max(0, c(a["total"]) - pagado)
+                acu_year += sum(c(x["amount"]) for x in a["payments"] if x["paidOn"][:4] == str(year))
+            for mo in ct["months"]:
+                falta = max(0, c(mo["rent"]) - c(mo["paid"]))
+                vence = mo["ym"] < now or (mo["ym"] == now and mo["due"] <= today.day)
+                if not mo["agreementId"] and falta and vence:
+                    deuda += falta
+                if not (y0 <= mo["ym"] <= y1):
+                    continue
+                con_inq.add(mo["ym"])
+                if mo["agreementId"]:
+                    continue
+                prev[mo["ym"]] += c(mo["rent"])
+                fp["prev"] += c(mo["rent"])
+                for x in mo["receipts"]:
+                    cob[mo["ym"]] += c(x["amount"])
+                    fp["cob"] += c(x["amount"])
+                    metodo[x["method"] if x["method"] in metodo else ""] += c(x["amount"])
+                if vence:
+                    fp["pend"] += falta
+                    vencido += falta
+        fp["meses"] = len(con_inq)
+        ocup_si += len(con_inq)
+        ocup_total += len(meses)
+        for u in utils:
+            if u["property_id"] == p["id"]:
+                fp["sf"] += u["amount"]
+                fp["sc"] += u["amount"] if u["paid_on"] else 0
+        filas.append(fp)
+    for u in st["utilities"]:
+        if not u["paidOn"] and not u["agreementId"]:
+            deuda += c(u["amount"])
+    t_prev, t_cob = sum(prev.values()), sum(cob.values())
+    s_fact, s_cob = sum(u["amount"] for u in utils), sum(u["amount"] for u in utils if u["paid_on"])
+    tasa = round(t_cob * 100 / t_prev) if t_prev else 0
+    ocup = round(ocup_si * 100 / ocup_total) if ocup_total else 0
+
+    d = PdfDoc()
+    d.rect(0, 772, 595, 70, AZUL)
+    d.text(40, 810, f"Informe anual {year}", 22, True, color=(1, 1, 1))
+    titular = owner["fiscal_name"] or owner["name"]
+    d.text(40, 788, f"{titular} · generado el {today.day:02d}/{today.month:02d}/{today.year}"
+           + (f" · datos hasta {MESES[today.month - 1]}" if year == today.year else ""), 10, color=(0.85, 0.89, 1))
+    kpis = [("Alquiler previsto", eur_txt(t_prev), TINTA), ("Alquiler cobrado", eur_txt(t_cob), VERDE),
+            ("Alquiler pendiente", eur_txt(vencido), ROJO if vencido else TINTA), ("Tasa de cobro", f"{tasa} %", TINTA),
+            ("Suministros facturados", eur_txt(s_fact), TINTA), ("Suministros cobrados", eur_txt(s_cob), VERDE),
+            ("Deuda total hoy", eur_txt(deuda), ROJO if deuda else TINTA), ("Ocupación", f"{ocup} %", TINTA)]
+    for i, (k, v, col) in enumerate(kpis):
+        x, y = 40 + (i % 4) * 130, 690 - (i // 4) * 70
+        d.rect(x, y, 122, 60, CLARO)
+        d.text(x + 10, y + 42, k, 8, color=GRIS)
+        d.text(x + 10, y + 16, v, 13, True, color=col)
+    # gráfico de barras: previsto y cobrado por mes
+    d.text(40, 590, "Alquiler mes a mes: previsto y cobrado", 12, True)
+    gx, gy, gw, gh = 70, 390, 485, 180
+    top = max(list(prev.values()) + list(cob.values()) + [1])
+    for k in range(3):
+        yy = gy + gh * k / 2
+        d.line(gx, yy, gx + gw, yy, 0.3, color=(0.8, 0.82, 0.86))
+        d.text(gx - 6, yy - 3, eur_txt(round(top * k / 2)).replace(",00", ""), 7, right=True, color=GRIS)
+    paso = gw / 12
+    for i in range(12):
+        ym = y0 + i
+        bx = gx + i * paso + paso * 0.15
+        hp, hc = gh * prev[ym] / top, gh * cob[ym] / top
+        d.rect(bx, gy, paso * 0.33, hp, (0.75, 0.79, 0.9))
+        d.rect(bx + paso * 0.36, gy, paso * 0.33, hc, VERDE)
+        d.text(gx + i * paso + paso / 2, gy - 14, MESES[i][:3], 8, center=True, color=GRIS if ym <= now else (0.7, 0.7, 0.7))
+    d.rect(gx, gy - 34, 10, 8, (0.75, 0.79, 0.9)); d.text(gx + 14, gy - 33, "Previsto", 8, color=GRIS)
+    d.rect(gx + 80, gy - 34, 10, 8, VERDE); d.text(gx + 94, gy - 33, "Cobrado", 8, color=GRIS)
+    # forma de cobro
+    d.text(40, 318, "Cómo se ha cobrado el alquiler", 12, True)
+    tot_m = sum(metodo.values()) or 1
+    x = 40
+    for k, col, lbl in (("banco", AZUL, "Banco"), ("efectivo", VERDE, "Efectivo"), ("", (0.7, 0.72, 0.76), "Sin indicar")):
+        w = 515 * metodo[k] / tot_m
+        if w > 0:
+            d.rect(x, 285, w, 18, col)
+            x += w
+    for i, (k, lbl) in enumerate((("banco", "Banco"), ("efectivo", "Efectivo"), ("", "Sin indicar"))):
+        d.text(40 + i * 175, 268, f"{lbl}: {eur_txt(metodo[k])} ({round(metodo[k] * 100 / tot_m) if sum(metodo.values()) else 0} %)", 9, color=GRIS)
+    # resumen económico
+    d.text(40, 232, "Resumen económico del año", 12, True)
+    lineas = [("Cobrado de alquileres", t_cob), ("Cobrado de suministros", s_cob), ("Cobrado de cuotas de acuerdos de pago", acu_year),
+              ("TOTAL COBRADO EN EL AÑO", t_cob + s_cob + acu_year), ("Pendiente de cobro del año (alquileres vencidos)", vencido),
+              ("Deuda total pendiente hoy (alquileres, suministros y acuerdos, todos los años)", deuda)]
+    for i, (k, v) in enumerate(lineas):
+        yy = 210 - i * 17
+        bold = k.startswith("TOTAL")
+        if bold:
+            d.line(40, yy + 12, 555, yy + 12, 0.5)
+        d.text(40, yy, k, 10, bold)
+        d.text(555, yy, eur_txt(v), 10, bold, right=True)
+    if invs[0]:
+        d.text(40, 92, f"Facturas de alquiler emitidas: {invs[0]} · base {eur_txt(invs[1])} · IVA {eur_txt(invs[2])} · "
+               f"retenciones {eur_txt(invs[3])} · total {eur_txt(invs[4])}", 9, color=GRIS)
+    d.text(40, 60, "Este informe no incluye gastos del propietario (IBI, comunidad, seguros, reparaciones, hipoteca...), porque la app no los registra.", 8, color=GRIS)
+    d.text(40, 48, "La tasa de cobro compara lo cobrado con lo previsto de los meses del año ya vencidos; los meses en acuerdo de pago van aparte.", 8, color=GRIS)
+
+    # página 2: por inmueble
+    def cabecera():
+        d.text(40, 800, f"Informe anual {year} · por inmueble", 16, True, color=AZUL)
+        cols = [("Inmueble", 40, False), ("Meses", 250, True), ("Previsto", 320, True), ("Cobrado", 390, True), ("Pendiente", 460, True), ("Suministros", 555, True)]
+        for t, xx, r in cols:
+            d.text(xx, 770, t, 9, True, right=r, color=GRIS)
+        d.line(40, 764, 555, 764, 0.5)
+    d.new_page()
+    cabecera()
+    y = 748
+    for f in filas + [{"name": "TOTAL", "meses": None, "prev": sum(f["prev"] for f in filas), "cob": sum(f["cob"] for f in filas),
+                       "pend": sum(f["pend"] for f in filas), "sf": sum(f["sf"] for f in filas), "sc": 0}]:
+        if y < 60:
+            d.new_page(); cabecera(); y = 748
+        tot = f["name"] == "TOTAL"
+        if tot:
+            d.line(40, y + 12, 555, y + 12, 0.5)
+        d.text(40, y, f["name"][:38], 9, tot)
+        if f["meses"] is not None:
+            d.text(250, y, f"{f['meses']} de {len(meses)}", 9, right=True)
+        d.text(320, y, eur_txt(f["prev"]), 9, tot, right=True)
+        d.text(390, y, eur_txt(f["cob"]), 9, tot, right=True, color=VERDE)
+        d.text(460, y, eur_txt(f["pend"]), 9, tot, right=True, color=ROJO if f["pend"] else None)
+        d.text(555, y, eur_txt(f["sf"]), 9, tot, right=True)
+        y -= 18
+    return d.bytes()
 
 
 # ---------- lectura de facturas con IA ----------
@@ -1010,6 +1177,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_bytes(200, b"ok", "text/plain")
             if path == "/api/taxes/zip" and self.command == "GET":
                 return self.taxes_zip()
+            if path == "/api/report" and self.command == "GET":
+                return self.report_pdf()
             if path.startswith("/api/"):
                 con = db()
                 try:
@@ -1633,7 +1802,7 @@ class Handler(BaseHTTPRequestHandler):
                            "perms": {k: v for k, v in lv.items() if k != "perms"}, "can": lv["perms"]},
                "authorized": is_authorized(con, user),
                "carteras": carteras, "plan": owner_plan(con, owner_id), "properties": props,
-               "utilities": utilities, "taxes": bool(owner["taxes_enabled"]),
+               "utilities": utilities, "taxes": not owner["taxes_off"],
                "templates": {t: dict(zip(("subject", "body"), template(con, t))) for t in CLIENT_TEMPLATES}, "mailReady": smtp_ready(smtp_config(con)), "aiReady": ai_ready(ai_config(con)), "publicUrl": PUBLIC_URL, "helpers": [], "invites": []}
         if role == "owner":
             out["fiscal"] = dict({"name": owner["fiscal_name"], "nif": owner["fiscal_nif"], "series": owner["invoice_series"] or "A"},
@@ -1961,7 +2130,7 @@ class Handler(BaseHTTPRequestHandler):
         """Facturas de alquiler (ventas) y de suministros de un periodo, para los impuestos."""
         if lv["pagos"] < 1:
             raise ApiError(403, "No tiene permiso para ver este apartado.")
-        if not con.execute("SELECT taxes_enabled FROM users WHERE id=?", (owner_id,)).fetchone()[0]:
+        if con.execute("SELECT taxes_off FROM users WHERE id=?", (owner_id,)).fetchone()[0]:
             raise ApiError(403, "El apartado Impuestos no está activado en esta cuenta.")
         try:
             year = int(q.get("year") or date.today().year)
@@ -2023,6 +2192,32 @@ class Handler(BaseHTTPRequestHandler):
         data = buf.getvalue()
         self.send_bytes(200, data, "application/zip", [("Cache-Control", "no-store"),
                         ("Content-Disposition", f'attachment; filename="{nombre.replace(" ", "_")}.zip"')])
+
+    def report_pdf(self):
+        """Informe anual en PDF: cobros de alquiler y de suministros, deuda, ocupación y facturas, con gráficos."""
+        con = db()
+        try:
+            user = self.current_user(con)
+            owner_id, role, lv = self.cartera(con, user)
+            if lv["pagos"] < 1:
+                raise ApiError(403, "No tiene permiso para ver este informe.")
+            try:
+                year = int(self.query().get("year") or date.today().year)
+            except ValueError:
+                raise ApiError(400, "Año no válido.")
+            st = self.state(con, user, owner_id, role, lv)
+            owner = con.execute("SELECT * FROM users WHERE id=?", (owner_id,)).fetchone()
+            utils = [dict(r) for r in con.execute(
+                "SELECT u.*, p.alias, p.address FROM utilities u JOIN properties p ON p.id=u.property_id "
+                "WHERE p.owner_id=? AND p.archived=0 AND substr(u.bill_date,1,4)=?", (owner_id, str(year)))] if lv["suministros"] >= 1 else []
+            invs = con.execute("SELECT COUNT(*), COALESCE(SUM(base),0), COALESCE(SUM(iva),0), COALESCE(SUM(irpf),0), COALESCE(SUM(total),0) "
+                               "FROM rent_invoices WHERE owner_id=? AND year=?", (owner_id, year)).fetchone()
+            con.commit()
+        finally:
+            con.close()
+        pdf = annual_report(st, owner, year, utils, tuple(invs))
+        self.send_bytes(200, pdf, "application/pdf", [("Cache-Control", "no-store"),
+                        ("Content-Disposition", f'attachment; filename="Informe_{year}.pdf"')])
 
     @staticmethod
     def _zip_file(z, arcname, file):
@@ -2192,7 +2387,7 @@ class Handler(BaseHTTPRequestHandler):
                 "lastSeen": u["last_seen"], "planId": u["plan_id"], "blocked": bool(u["blocked"]),
                 "properties": u["props"], "helpers": u["helpers"], "isAdmin": is_admin(u),
                 "disabled": sorted(disabled_set(u)), "maxProps": u["max_props"],
-                "email": u["email"], "activated": bool(u["activated_at"]), "countFrom": u["count_from"], "taxesEnabled": bool(u["taxes_enabled"]),
+                "email": u["email"], "activated": bool(u["activated_at"]), "countFrom": u["count_from"], "taxesEnabled": not u["taxes_off"],
                 "authorized": is_authorized(con, u), "accountType": u["account_type"],
                 "helps": [r["name"] for r in con.execute("SELECT o.name FROM members m JOIN users o ON o.id=m.owner_id WHERE m.user_id=?", (u["id"],))],
                 "mustSetPin": bool(u["must_set_pin"]),
@@ -2274,7 +2469,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(400, "Esta cuenta tiene inmuebles propios: no puede pasar a usuario autorizado.")
                 con.execute("UPDATE users SET account_type=? WHERE id=?", (t, uid))
             if "taxesEnabled" in data:
-                con.execute("UPDATE users SET taxes_enabled=? WHERE id=?", (1 if data["taxesEnabled"] else 0, uid))
+                con.execute("UPDATE users SET taxes_off=? WHERE id=?", (0 if data["taxesEnabled"] else 1, uid))
             if data.get("activate"):
                 if con.execute("SELECT must_set_pin FROM users WHERE id=?", (uid,)).fetchone()[0]:
                     raise ApiError(400, "Este usuario todavía no ha creado su contraseña: reenvíele el correo.")

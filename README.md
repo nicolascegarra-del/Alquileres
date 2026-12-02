@@ -31,8 +31,9 @@ PWA para que propietarios lleven la cuenta de sus alquileres desde el móvil: pa
 
 ## Pantallas y cobros
 
-- **Pestañas:** Inicio · Pendiente · Suministros · Impuestos (si el superadmin la activa) · Inmuebles · Cuenta.
-- **Inicio:** panel con lo cobrado, lo pendiente y lo previsto de **este mes**, **los últimos 3 meses** o **el año en curso**; el cobrado se separa en efectivo y banco. Debajo, lo que falta por cobrar este mes.
+- **Pestañas:** Inicio · Pendiente · Suministros · Impuestos · Inmuebles · Cuenta.
+- **Inicio:** solo el resumen de **este mes**, **los últimos 3 meses** o **el año en curso**: total cobrado y pendiente; **alquileres** (cobrado, pendiente, previsto, efectivo y banco, vencido, cuotas de acuerdos) y **suministros** (facturado, cobrado y pendiente). Abajo, la descarga del **informe anual en PDF**.
+- **Informe anual en PDF** (año actual o anterior): indicadores (previsto, cobrado, pendiente, tasa de cobro, suministros, deuda total, ocupación), gráfico de barras mes a mes, cómo se ha cobrado (banco, efectivo), resumen económico del año, facturas emitidas y una tabla por inmueble. No incluye gastos del propietario porque la app no los registra.
 - **Cobrar:** se elige el importe (puede ser **parcial**: lo que falta queda pendiente), la fecha (**hoy** u otra) y la forma (**efectivo** o **banco**). Un mes puede tener varios cobros; en la ficha del inmueble se ven todos y se pueden quitar.
 - **Pendiente** muestra cada mes desde el mismo día de cobro (si paga el día 1, ese día ya aparece para anotarle el cobro).
 - **Contactar** (desde Pendiente o desde la ficha): teléfono, WhatsApp y correo con el mensaje de recordatorio, y el detalle de lo que debe.
@@ -47,9 +48,9 @@ Si el contrato empieza antes del mes actual, al darlo de alta la app pregunta qu
 - **Generarlos como ya cobrados** (para un inquilino que está al día; se anotan como cobrados el día de cobro de cada mes, sin forma de pago).
 - **No generarlos** (se empieza a contar desde este mes).
 
-## Impuestos (opcional)
+## Impuestos
 
-El superadmin la activa por usuario en `/admin` (columna «Impuestos»). Muestra, por año y trimestre, las facturas de alquiler emitidas (base, IVA, retenciones, total) y las de suministros, y permite **descargar un ZIP para el asesor**:
+Activada para todos los propietarios; el superadmin puede quitársela a un usuario en `/admin` (columna «Impuestos»). Muestra, por año y trimestre, las facturas de alquiler emitidas (base, IVA, retenciones, total) y las de suministros, y permite **descargar un ZIP para el asesor**:
 - `Alquiler (ventas)/` con los PDF de las facturas de alquiler y `Alquiler (ventas).csv` con el resumen y los totales.
 - `Suministros/<inmueble>/` con los PDF de las facturas de suministros y `Suministros.csv`.
 - Los CSV usan `;` y coma decimal, y se abren directamente con Excel.
