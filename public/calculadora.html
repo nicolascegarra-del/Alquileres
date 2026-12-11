@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Calculadora de la subida del IPC del alquiler · KLYP Alquileres</title>
+<meta name="description" content="Calcule gratis cuánto sube el alquiler con el último IPC publicado por el INE. Rápido, sencillo y sin registrarse.">
+<meta name="theme-color" content="#2a3f9d">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/icon-180.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="wide">
+  <div class="topbar">
+    <a class="brand" href="/">KLYP Alquileres</a>
+    <a class="btn mini" href="/app">Entrar</a>
+  </div>
+
+  <section class="calc stack-lg">
+    <header class="stack">
+      <h1>Calculadora de la subida del alquiler con el IPC</h1>
+      <p class="lead">Escriba la renta actual y elija el IPC. Le decimos la renta nueva al momento.</p>
+    </header>
+    <form id="calc" class="card stack-lg">
+      <label class="f">Renta que paga ahora el inquilino (al mes)<input type="text" id="c-renta" inputmode="decimal" placeholder="Por ejemplo, 650" autocomplete="off"></label>
+      <label class="f">IPC que se aplica<small>Normalmente, el último publicado cuando toca la subida (el del mes anterior). Mire qué dice su contrato.</small>
+        <select id="c-mes"><option value="">Cargando los datos del INE…</option></select></label>
+      <label class="f" id="c-otro-box" hidden>Porcentaje<input type="text" id="c-otro" inputmode="decimal" placeholder="Por ejemplo, 2,2"></label>
+      <div id="c-res" class="resultado" aria-live="polite"></div>
+    </form>
+    <section class="card stack">
+      <h2>Bueno de saber</h2>
+      <ul class="clean">
+        <li>La renta solo puede subir si el contrato lo dice, y una vez al año, en la fecha del aniversario del contrato.</li>
+        <li>Si el IPC es negativo, la renta baja.</li>
+        <li>En contratos de vivienda firmados desde el 26 de mayo de 2023, la ley de vivienda prevé un índice del INE (el IRAV) que puede limitar la subida. Si es su caso, elija «Otro porcentaje» y escriba ese índice. Ante la duda, consulte a su asesor.</li>
+        <li>Datos: variación anual del IPC general publicada por el INE.</li>
+      </ul>
+    </section>
+    <section class="card stack mejora">
+      <h2>¿Quiere que la app se lo recuerde cada año?</h2>
+      <p>KLYP Alquileres apunta la subida del IPC de cada inquilino, le avisa de quién no ha pagado y le prepara el informe para la Renta. Desde el móvil y con letra grande.</p>
+      <a class="btn primary" href="/app?registro" style="max-width:340px">Probarla gratis</a>
+    </section>
+    <section class="card stack-lg" id="plantilla">
+      <h2>Llévese también la plantilla de Excel</h2>
+      <p>Una hoja de Excel para apuntar cada mes lo que cobra de cada inquilino y sus gastos, con un resumen listo para la Renta. Se la enviamos gratis a su correo.</p>
+      <form id="form-lead" class="stack-lg" data-source="calculadora" novalidate>
+        <label class="f">Su correo electrónico<input type="email" id="lead-mail" inputmode="email" autocomplete="email" autocapitalize="none" required></label>
+        <label class="check"><input type="checkbox" id="lead-ok"><span>Acepto recibir por correo electrónico la plantilla y comunicaciones comerciales de KLYP Alquileres (novedades, consejos y ofertas). Puedo darme de baja cuando quiera.<small>Más información en la <a href="/privacidad" target="_blank" rel="noopener">política de privacidad</a>.</small></span></label>
+        <button class="btn primary" type="submit">Enviarme la plantilla</button>
+      </form>
+      <p id="lead-msg" hidden role="status"></p>
+    </section>
+  </section>
+  <p class="muted"><a href="/">KLYP Alquileres</a> · <a href="/calculadora-ipc-alquiler">Calculadora del IPC</a> · <a href="/plantilla-excel-alquileres">Plantilla de Excel</a> · <a href="/privacidad">Privacidad</a></p>
+</div>
+<script src="/web.js"></script>
+<script>
+(function () {
+  'use strict';
+  var MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  var sel = document.getElementById('c-mes'), renta = document.getElementById('c-renta'), otro = document.getElementById('c-otro'),
+    otroBox = document.getElementById('c-otro-box'), res = document.getElementById('c-res');
+  function num(s) { var n = parseFloat(String(s || '').replace(/\./g, '').replace(',', '.')); return isNaN(n) ? null : n; }
+  function eur(n) { return n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €'; }
+  function pctTxt(n) { return n.toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %'; }
+  function calcular() {
+    otroBox.hidden = sel.value !== 'otro';
+    var r = num(renta.value), p = sel.value === 'otro' ? num(otro.value) : num(sel.value);
+    if (r == null || r <= 0 || p == null) { res.innerHTML = ''; return; }
+    var nueva = Math.round(r * (1 + p / 100) * 100) / 100, dif = Math.round((nueva - r) * 100) / 100;
+    res.innerHTML = '<p class="muted">Renta nueva</p><p class="big">' + eur(nueva) + ' <small>al mes</small></p>' +
+      '<p>' + (dif >= 0 ? 'Sube ' + eur(dif) : 'Baja ' + eur(-dif)) + ' al mes (' + pctTxt(p) + '): ' + eur(Math.abs(dif) * 12) + ' al año.</p>';
+  }
+  renta.addEventListener('input', calcular); otro.addEventListener('input', calcular); sel.addEventListener('change', calcular);
+  fetch('/api/ipc').then(function (r) { return r.json(); }).then(function (d) {
+    var opts = d.months.map(function (m) {
+      var a = m.ym.split('-');
+      return '<option value="' + String(m.pct).replace('.', ',') + '">' + MESES[Number(a[1]) - 1] + ' de ' + a[0] + ': ' + pctTxt(m.pct) + '</option>';
+    });
+    sel.innerHTML = opts.join('') + '<option value="otro">Otro porcentaje (por ejemplo, el IRAV)</option>';
+    if (!opts.length) { sel.value = 'otro'; }
+    calcular();
+  }).catch(function () { sel.innerHTML = '<option value="otro">Escriba el porcentaje</option>'; calcular(); });
+})();
+</script>
+</body>
+</html>

@@ -97,6 +97,31 @@
       <div id="plantillas" class="stack"></div>
     </section>
     <section class="stack">
+      <h2>Correos captados en la web</h2>
+      <p class="muted">Personas que han pedido la plantilla de Excel en <a href="/plantilla-excel-alquileres" target="_blank">/plantilla-excel-alquileres</a> o en la calculadora del IPC, aceptando recibir publicidad.
+        A las que se han dado de baja no les puede escribir. El texto del correo se cambia en «Textos de los mensajes».</p>
+      <p id="leads-resumen" class="muted"></p>
+      <button class="btn" id="leads-csv" style="max-width:320px">Descargar la lista (CSV)</button>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Correo</th><th>Desde</th><th>Fecha</th><th>Estado</th></tr></thead>
+        <tbody id="leads"></tbody>
+      </table></div>
+    </section>
+    <section class="stack">
+      <h2>IPC para la calculadora</h2>
+      <p class="muted">La calculadora pública usa la variación anual del IPC que el servidor descarga solo del INE cada 12 horas. Si un dato falta o no coincide con el del INE, corríjalo aquí (deje el porcentaje vacío para volver al del INE).</p>
+      <p id="ipc-estado" class="muted"></p>
+      <div class="grid2" style="max-width:640px">
+        <label class="f">Mes<input type="month" id="ipc-mes"></label>
+        <label class="f">Variación anual (%)<input type="text" id="ipc-pct" inputmode="decimal" placeholder="Por ejemplo, 2,8"></label>
+      </div>
+      <button class="btn primary" id="ipc-guardar" style="max-width:320px">Guardar el dato</button>
+      <div class="tablewrap" style="max-width:640px"><table>
+        <thead><tr><th>Mes</th><th>IPC anual</th><th>Origen</th></tr></thead>
+        <tbody id="ipc"></tbody>
+      </table></div>
+    </section>
+    <section class="stack">
       <h2>IA para leer facturas</h2>
       <p class="muted">Al subir una factura de suministros, la IA lee el PDF y rellena el tipo, el importe, la fecha y el inmueble; el usuario los revisa antes de guardar.
         Cada lectura la cobra el proveedor (céntimos). La clave API se saca en la web del proveedor: <b>Gemini</b> en Google AI Studio (la suscripción Gemini Pro no incluye la API),

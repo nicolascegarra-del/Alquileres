@@ -24,7 +24,7 @@ import zipfile
 import io
 import urllib.error
 import urllib.request
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 from http.cookies import SimpleCookie
@@ -324,6 +324,9 @@ def init_db():
     con.execute("INSERT INTO rent_receipts(contract_id, ym, paid_on, amount, method, created_at) "
                 "SELECT contract_id, ym, paid_on, amount, '', paid_on FROM rent_payments")
     con.execute("DELETE FROM rent_payments")
+    con.execute("CREATE TABLE IF NOT EXISTS leads(id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, source TEXT NOT NULL DEFAULT '', "
+                "consent_at TEXT NOT NULL, consent_text TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '', token TEXT NOT NULL, "
+                "unsubscribed_at TEXT, sent_count INTEGER NOT NULL DEFAULT 0, last_sent_at TEXT, created_at TEXT NOT NULL)")
     con.execute("CREATE TABLE IF NOT EXISTS plan_requests(user_id INTEGER PRIMARY KEY REFERENCES users(id), "
                 "plan_id INTEGER NOT NULL REFERENCES plans(id), created_at TEXT NOT NULL)")
     if not con.execute("SELECT 1 FROM plans").fetchone():
@@ -525,6 +528,17 @@ TEMPLATES = {
         "body": "Hola {nombre},\n\n{propietario} le ha dado acceso a sus alquileres en KLYP Alquileres.\n\n"
                 "Pulse este enlace y entre con su clave de siempre para aceptarlo:\n\n{enlace}\n\nEl enlace vale 7 días.\n\nUn saludo,\nKLYP Alquileres",
         "vars": {"nombre": "nombre de pila de la persona invitada", "propietario": "quien invita", "enlace": "enlace de la invitación"}},
+    "plantilla_excel": {
+        "name": "Plantilla de Excel para quien deja su correo en la web", "channel": "Correo de la app (con el Excel adjunto)",
+        "subject": "Su plantilla para controlar los alquileres",
+        "body": "Hola,\n\nGracias por descargar la plantilla de KLYP Alquileres. La tiene adjunta en este correo.\n\n"
+                "Dentro encontrará cómo usarla: apunte cada mes lo que cobra de cada inquilino y sus gastos, "
+                "y la hoja «Resumen para la Renta» le hace las cuentas.\n\n"
+                "Si prefiere que todo esto se haga solo desde el móvil (avisos de quién no ha pagado, subida del IPC, "
+                "facturas de luz y agua e informe para la Renta), pruebe gratis la app:\n{enlace_app}\n\n"
+                "Un saludo,\nKLYP Alquileres\n\n--\nRecibe este correo porque lo pidió en nuestra web. "
+                "Para no recibir más correos nuestros: {baja}",
+        "vars": {"enlace_app": "enlace para crear una cuenta en la app", "baja": "enlace para darse de baja (obligatorio por ley)"}},
     "prueba": {
         "name": "Correo de prueba del SMTP", "channel": "Correo de la app (botón «Enviar prueba» de /admin)",
         "subject": "Prueba de correo de KLYP Alquileres",
@@ -564,7 +578,7 @@ def smtp_ready(cfg):
     return bool(cfg["host"] and cfg["port"] and cfg["from_addr"])
 
 
-def send_mail(cfg, to, subject, body, attachment=None, filename="factura.pdf"):
+def send_mail(cfg, to, subject, body, attachment=None, filename="factura.pdf", mime=("application", "pdf"), headers=None):
     """Envía un correo con el SMTP configurado en /admin. Lanza ApiError con un mensaje claro si falla."""
     msg = EmailMessage()
     msg["From"] = formataddr((cfg["from_name"] or "KLYP Alquileres", cfg["from_addr"]))
@@ -573,9 +587,11 @@ def send_mail(cfg, to, subject, body, attachment=None, filename="factura.pdf"):
     msg["Message-ID"] = make_msgid(domain=cfg["from_addr"].split("@")[-1])
     if cfg["reply_to"]:
         msg["Reply-To"] = cfg["reply_to"]
+    for k, v in (headers or {}).items():
+        msg[k] = v
     msg.set_content(body)
     if attachment:
-        msg.add_attachment(attachment, maintype="application", subtype="pdf", filename=filename)
+        msg.add_attachment(attachment, maintype=mime[0], subtype=mime[1], filename=filename)
     try:
         port = int(cfg["port"])
         ctx = ssl.create_default_context()
@@ -595,6 +611,210 @@ def send_mail(cfg, to, subject, body, attachment=None, filename="factura.pdf"):
         raise ApiError(502, f"El servidor de correo no acepta la dirección {to}.")
     except (smtplib.SMTPException, OSError, ValueError) as e:
         raise ApiError(502, "No se ha podido enviar el correo: " + (str(e) or e.__class__.__name__)[:200])
+
+
+CONSENT_TEXT = ("Acepto recibir por correo electrónico la plantilla y comunicaciones comerciales de KLYP Alquileres "
+                "(novedades, consejos y ofertas). Puedo darme de baja cuando quiera.")
+
+# ---------- IPC del INE (para la calculadora pública) ----------
+INE_IPC_SERIE = os.environ.get("INE_IPC_SERIE", "IPC251856").strip() or "IPC251856"  # Total nacional, índice general, variación anual
+IPC_LOCK = threading.Lock()
+IPC_TRY = {"at": 0}
+
+
+def fetch_ipc():
+    """Descarga del INE la variación anual del IPC de los últimos 36 meses y la guarda. Devuelve {"AAAA-MM": %}."""
+    url = f"https://servicios.ine.es/wstempus/js/ES/DATOS_SERIE/{INE_IPC_SERIE}?nult=36"
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "KLYP-Alquileres"}), timeout=15) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    out = {}
+    for d in data.get("Data") or []:
+        if d.get("Valor") is None or d.get("Secreto"):
+            continue
+        y, mth = d.get("Anyo"), d.get("FK_Periodo")
+        if not (isinstance(mth, int) and 1 <= mth <= 12):
+            t = datetime.fromtimestamp(d["Fecha"] / 1000) + timedelta(hours=12)
+            y, mth = t.year, t.month
+        out[f"{int(y):04d}-{int(mth):02d}"] = round(float(d["Valor"]), 1)
+    if not out:
+        raise ValueError("El INE no ha devuelto datos")
+    return out
+
+
+def ipc_data(con, refresh=True):
+    """IPC para la calculadora: lo del INE (se renueva cada 12 horas) con las correcciones del superadmin encima."""
+    row = con.execute("SELECT value FROM settings WHERE key='ipc_cache'").fetchone()
+    cache = json.loads(row["value"]) if row else {"at": 0, "data": {}}
+    if refresh and time.time() - cache["at"] > 12 * 3600 and time.time() - IPC_TRY["at"] > 3600:
+        with IPC_LOCK:
+            IPC_TRY["at"] = time.time()
+            try:
+                cache = {"at": int(time.time()), "data": fetch_ipc()}
+                con.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('ipc_cache', ?)", (json.dumps(cache),))
+                con.commit()
+            except Exception as e:  # sin conexión con el INE: se sigue con lo guardado
+                print("IPC del INE no disponible:", e, flush=True)
+    row = con.execute("SELECT value FROM settings WHERE key='ipc_manual'").fetchone()
+    manual = json.loads(row["value"]) if row else {}
+    data = dict(cache["data"], **manual)
+    return {"months": [{"ym": k, "pct": data[k], "manual": k in manual} for k in sorted(data, reverse=True)[:24]],
+            "updatedAt": cache["at"] or None, "fromIne": bool(cache["data"])}
+
+
+# ---------- plantilla de Excel (se genera sin librerías) ----------
+def _col(n):
+    s = ""
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def _xml_text(v):
+    return html.escape(str(v), quote=False)
+
+
+def _sheet(rows, widths, freeze=True, validations="", merge=""):
+    """rows: lista de filas; cada celda es None, número, texto, ("=fórmula", estilo) o (valor, estilo)."""
+    out = []
+    for r, row in enumerate(rows, 1):
+        cells = []
+        for c, cell in enumerate(row, 1):
+            if cell is None:
+                continue
+            style = 0
+            if isinstance(cell, tuple):
+                cell, style = cell
+            ref = f"{_col(c)}{r}"
+            st = f' s="{style}"' if style else ""
+            if cell is None:
+                cells.append(f'<c r="{ref}"{st}/>')
+            elif isinstance(cell, str) and cell.startswith("="):
+                cells.append(f'<c r="{ref}"{st}><f>{_xml_text(cell[1:])}</f></c>')
+            elif isinstance(cell, (int, float)):
+                cells.append(f'<c r="{ref}"{st}><v>{cell}</v></c>')
+            else:
+                cells.append(f'<c r="{ref}"{st} t="inlineStr"><is><t xml:space="preserve">{_xml_text(cell)}</t></is></c>')
+        out.append(f'<row r="{r}">{"".join(cells)}</row>')
+    cols = "".join(f'<col min="{i}" max="{i}" width="{w}" customWidth="1"/>' for i, w in enumerate(widths, 1))
+    view = ('<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
+            '</sheetView></sheetViews>') if freeze else '<sheetViews><sheetView workbookViewId="0"/></sheetViews>'
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'
+            f'{view}<cols>{cols}</cols><sheetData>{"".join(out)}</sheetData>{merge}{validations}'
+            '<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/>'
+            f'<pageSetup paperSize="9" orientation="{"landscape" if len(widths) > 5 else "portrait"}" fitToWidth="1" fitToHeight="0"/></worksheet>')
+
+
+def rent_template_xlsx():
+    """Plantilla para llevar los alquileres en Excel: cobros, gastos y resumen para la Renta."""
+    H, EUR, TOT, B, TIT, DATE, WRAP, IN = 1, 2, 3, 4, 5, 6, 7, 8
+    meses = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
+    N = 20  # filas de inmuebles
+    first, last = 2, N + 1
+    cobros = [[(t, H) for t in ["Inmueble", "Inquilino", "Renta al mes", "Día de cobro"] + meses +
+               ["Total cobrado", "Previsto en el año", "Pendiente"]]]
+    ejemplo = ["Piso Calle Mayor 3, 2º B", "Juan Pérez", 650, 5] + [650, 650, 650, 400] + [None] * 8
+    for r in range(first, last + 1):
+        base = ejemplo if r == first else [None] * 16
+        row = [(base[0], IN), (base[1], IN), (base[2], EUR), (base[3], IN)] + [(v, EUR) for v in base[4:16]]
+        row += [(f'=IF(A{r}="","",SUM(E{r}:P{r}))', EUR), (f'=IF(A{r}="","",C{r}*12)', EUR), (f'=IF(A{r}="","",R{r}-Q{r})', EUR)]
+        cobros.append(row)
+    tr = last + 1
+    cobros.append([("Total", TOT), ("", TOT), (f"=SUM(C{first}:C{last})", TOT), ("", TOT)] +
+                  [(f"=SUM({_col(c)}{first}:{_col(c)}{last})", TOT) for c in range(5, 20)])
+    gastos = [[(t, H) for t in ["Fecha", "Inmueble", "Concepto", "Importe", "Notas"]]]
+    g_ej = [(46032, "Piso Calle Mayor 3, 2º B", "IBI", 320.5, "Recibo anual"),
+            (46050, "Piso Calle Mayor 3, 2º B", "Comunidad", 180, "Primer trimestre")]
+    G = 100
+    for r in range(2, G + 2):
+        e = g_ej[r - 2] if r - 2 < len(g_ej) else (None,) * 5
+        gastos.append([(e[0], DATE), (e[1], IN), (e[2], IN), (e[3], EUR), (e[4], IN)])
+    gastos.append([("Total", TOT), ("", TOT), ("", TOT), (f"=SUM(D2:D{G + 1})", TOT), ("", TOT)])
+    conceptos = "IBI,Comunidad,Seguro,Reparaciones,Suministros,Gestoría,Intereses de la hipoteca,Basuras,Otros"
+    val = (f'<dataValidations count="1"><dataValidation type="list" allowBlank="1" showErrorMessage="0" sqref="C2:C{G + 1}">'
+           f'<formula1>"{conceptos}"</formula1></dataValidation></dataValidations>')
+    resumen = [[(t, H) for t in ["Inmueble", "Cobrado en el año", "Gastos del año", "Rendimiento (cobrado menos gastos)"]]]
+    for i, r in enumerate(range(first, last + 1), 2):
+        resumen.append([(f'=IF(Cobros!A{r}="","",Cobros!A{r})', B),
+                        (f'=IF(A{i}="","",Cobros!Q{r})', EUR),
+                        (f'=IF(A{i}="","",SUMIF(Gastos!$B$2:$B${G + 1},A{i},Gastos!$D$2:$D${G + 1}))', EUR),
+                        (f'=IF(A{i}="","",B{i}-C{i})', EUR)])
+    rr = N + 2
+    resumen.append([("Total", TOT), (f"=SUM(B2:B{rr - 1})", TOT), (f"=SUM(C2:C{rr - 1})", TOT), (f"=SUM(D2:D{rr - 1})", TOT)])
+    resumen.append([])
+    resumen.append([("Es una orientación: para la declaración de la Renta hay más gastos y reducciones. Consulte con su asesor.", WRAP)])
+    ayuda = [[("Plantilla para controlar sus alquileres", TIT)], [],
+             [("1. Hoja «Cobros»: escriba en cada fila un inmueble, su inquilino, la renta y el día de cobro. "
+               "Cada mes, apunte lo que ha cobrado en la columna del mes. La plantilla suma lo cobrado y lo que falta.", WRAP)],
+             [("2. Hoja «Gastos»: apunte cada gasto con su fecha, el inmueble (escrito igual que en «Cobros») y el concepto "
+               "(IBI, comunidad, seguro, reparaciones…).", WRAP)],
+             [("3. Hoja «Resumen para la Renta»: se rellena sola con lo cobrado y los gastos de cada inmueble. "
+               "Pásesela a su asesor cuando haga la declaración.", WRAP)],
+             [("La primera fila de «Cobros» y las dos de «Gastos» son un ejemplo: bórrelas o escriba encima.", WRAP)], [],
+             [("¿Prefiere que se haga solo? La app KLYP Alquileres le avisa de quién no ha pagado, calcula la subida del IPC, "
+               "envía las facturas de luz y agua al inquilino y le prepara el informe para la Renta. Pruébela gratis en "
+               + (PUBLIC_URL or "https://alquileres.klyp.es") + "/app?registro", WRAP)]]
+    sheets = [("Cómo usarla", _sheet(ayuda, [110], freeze=False)),
+              ("Cobros", _sheet(cobros, [28, 20, 13, 9] + [11] * 12 + [14, 15, 13])),
+              ("Gastos", _sheet(gastos, [12, 28, 22, 13, 30], validations=val)),
+              ("Resumen para la Renta", _sheet(resumen, [32, 18, 16, 30]))]
+    styles = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+              '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+              '<numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0.00 &quot;€&quot;"/><numFmt numFmtId="165" formatCode="dd/mm/yyyy"/></numFmts>'
+              '<fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font>'
+              '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="16"/><color rgb="FF2A3F9D"/><name val="Calibri"/></font></fonts>'
+              '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+              '<fill><patternFill patternType="solid"><fgColor rgb="FF2A3F9D"/><bgColor indexed="64"/></patternFill></fill>'
+              '<fill><patternFill patternType="solid"><fgColor rgb="FFEAEEFB"/><bgColor indexed="64"/></patternFill></fill></fills>'
+              '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>'
+              '<border><left/><right/><top/><bottom style="thin"><color rgb="FFD5DAE5"/></bottom><diagonal/></border></borders>'
+              '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+              '<cellXfs count="9">'
+              '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+              '<xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf>'
+              '<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>'
+              '<xf numFmtId="164" fontId="1" fillId="3" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/>'
+              '<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1"/>'
+              '<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+              '<xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>'
+              '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>'
+              '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>'
+              '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>')
+    wb_sheets = "".join(f'<sheet name="{_xml_text(n)}" sheetId="{i}" r:id="rId{i}"/>' for i, (n, _) in enumerate(sheets, 1))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                   '<Default Extension="xml" ContentType="application/xml"/>'
+                   '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+                   '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+                   + "".join(f'<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                             for i in range(1, len(sheets) + 1)) + '</Types>')
+        z.writestr("_rels/.rels",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+                   '</Relationships>')
+        z.writestr("xl/workbook.xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                   'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                   f'<bookViews><workbookView activeTab="0"/></bookViews><sheets>{wb_sheets}</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>')
+        z.writestr("xl/_rels/workbook.xml.rels",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   + "".join(f'<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{i}.xml"/>'
+                             for i in range(1, len(sheets) + 1))
+                   + f'<Relationship Id="rId{len(sheets) + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+                   '</Relationships>')
+        z.writestr("xl/styles.xml", styles)
+        for i, (_, xml) in enumerate(sheets, 1):
+            z.writestr(f"xl/worksheets/sheet{i}.xml", xml)
+    return buf.getvalue()
 
 
 FEATURES = ("suministros", "impuestos", "facturas")
@@ -880,6 +1100,14 @@ def scheduler():
     while True:
         try:
             auto_invoices()
+        except Exception:
+            traceback.print_exc()
+        try:
+            con = db()
+            try:
+                ipc_data(con)
+            finally:
+                con.close()
         except Exception:
             traceback.print_exc()
         time.sleep(3600)
@@ -1271,6 +1499,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, out if out is not None else {"ok": True})
             if self.command != "GET":
                 raise ApiError(405, "Método no permitido.")
+            if path == "/baja" and self.command == "GET":
+                return self.unsubscribe()
             if path in ("/privacidad", "/borrar-cuenta"):
                 return self.legal_page(path)
             if path.startswith("/factura/"):
@@ -1374,6 +1604,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if r == "plans" and m == "GET":
             return {"plans": [plan_json(p) for p in con.execute("SELECT * FROM plans ORDER BY sort, id")]}
+        if r == "ipc" and m == "GET":
+            return ipc_data(con)
+        if r == "leads" and m == "POST":
+            return self.new_lead(con, data)
         if r == "register" and m == "POST":
             return self.register(con, data)
         if r == "login" and m == "POST":
@@ -2532,6 +2766,29 @@ class Handler(BaseHTTPRequestHandler):
             return {"users": users, "plans": plans}
         if seg[:1] == ["smtp"]:
             return self.admin_smtp(con, m, seg[1:], data)
+        if m == "GET" and seg == ["leads"]:
+            return {"leads": [{"email": l["email"], "source": l["source"], "createdAt": l["created_at"], "consentAt": l["consent_at"],
+                               "unsubscribed": l["unsubscribed_at"], "sent": l["sent_count"]}
+                              for l in con.execute("SELECT * FROM leads ORDER BY id DESC")]}
+        if seg == ["ipc"]:
+            if m == "PUT":
+                ym = str(data.get("ym") or "")
+                if not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", ym):
+                    raise ApiError(400, "Elija el mes.")
+                row = con.execute("SELECT value FROM settings WHERE key='ipc_manual'").fetchone()
+                manual = json.loads(row["value"]) if row else {}
+                if data.get("pct") in (None, ""):
+                    manual.pop(ym, None)
+                else:
+                    try:
+                        manual[ym] = round(float(str(data["pct"]).replace(",", ".")), 1)
+                    except ValueError:
+                        raise ApiError(400, "Escriba el porcentaje, por ejemplo 2,8.")
+                    if not -20 <= manual[ym] <= 30:
+                        raise ApiError(400, "Ese porcentaje no parece correcto.")
+                con.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('ipc_manual', ?)", (json.dumps(manual),))
+                con.commit()
+            return ipc_data(con, refresh=m == "GET")
         if seg[:1] == ["ai"]:
             return self.admin_ai(con, m, seg[1:], data)
         if seg[:1] == ["templates"]:
@@ -2842,6 +3099,70 @@ class Handler(BaseHTTPRequestHandler):
                 ("Cache-Control", "private, max-age=3600"), ("Content-Disposition", 'inline; filename="factura.pdf"'),
                 ("X-Robots-Tag", "noindex")])
 
+    def client_ip(self):
+        return (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip() or self.client_address[0]
+
+    def new_lead(self, con, data):
+        """Web pública: deja su correo con consentimiento y recibe la plantilla de Excel por correo."""
+        email = str(data.get("email") or "").strip().lower()[:120]
+        if not re.fullmatch(EMAIL_RE, email):
+            raise ApiError(400, "Escriba un correo electrónico válido.")
+        if data.get("consent") is not True:
+            raise ApiError(400, "Para recibir la plantilla tiene que aceptar que le enviemos correos.")
+        ip = self.client_ip()
+        if too_many_fails("lead-ip:" + ip) or too_many_fails("lead:" + email):
+            raise ApiError(429, "Ya le hemos enviado la plantilla. Si no la encuentra, revise el correo no deseado o pruebe dentro de 15 minutos.")
+        cfg = smtp_config(con)
+        if not smtp_ready(cfg):
+            raise ApiError(503, "Ahora mismo no podemos enviar correos. Inténtelo más tarde.")
+        now = datetime.now().isoformat(timespec="seconds")
+        old = con.execute("SELECT * FROM leads WHERE email=?", (email,)).fetchone()
+        token = old["token"] if old else secrets.token_urlsafe(24)
+        source = text(data, "source", 40) or "plantilla"
+        if old:
+            con.execute("UPDATE leads SET consent_at=?, consent_text=?, ip=?, unsubscribed_at=NULL WHERE id=?",
+                        (now, CONSENT_TEXT, ip, old["id"]))
+        else:
+            con.execute("INSERT INTO leads(email, source, consent_at, consent_text, ip, token, created_at) VALUES(?,?,?,?,?,?,?)",
+                        (email, source, now, CONSENT_TEXT, ip, token, now))
+        con.commit()
+        base = PUBLIC_URL or "https://alquileres.klyp.es"
+        baja = f"{base}/baja?t={token}"
+        subject, body = render(con, "plantilla_excel", {"enlace_app": f"{base}/app?registro", "baja": baja})
+        send_mail(cfg, email, subject, body, rent_template_xlsx(), "Plantilla alquileres KLYP.xlsx",
+                  ("application", "vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+                  {"List-Unsubscribe": f"<{baja}>"})
+        con.execute("UPDATE leads SET sent_count=sent_count+1, last_sent_at=? WHERE email=?", (now, email))
+        note_fail("lead-ip:" + ip)
+        for _ in range(5):  # como mucho un envío por correo cada 15 minutos
+            note_fail("lead:" + email)
+        return None
+
+    def unsubscribe(self):
+        token = self.query().get("t", "")
+        con = db()
+        try:
+            row = con.execute("SELECT * FROM leads WHERE token=?", (token,)).fetchone() if token else None
+            if row and not row["unsubscribed_at"]:
+                con.execute("UPDATE leads SET unsubscribed_at=? WHERE id=?", (datetime.now().isoformat(timespec="seconds"), row["id"]))
+                con.commit()
+        finally:
+            con.close()
+        msg = ("<h1>Le hemos dado de baja</h1><p>No le enviaremos más correos. Si cambia de opinión, puede volver a apuntarse en nuestra web.</p>"
+               if row else "<h1>Enlace no válido</h1><p>Este enlace de baja no es correcto. Si quiere darse de baja, responda a cualquiera de nuestros correos.</p>")
+        self.simple_page("Baja de los correos", msg)
+
+    def simple_page(self, title, body):
+        doc = f"""<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{title} · KLYP Alquileres</title><meta name="theme-color" content="#2a3f9d"><meta name="robots" content="noindex">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<link rel="stylesheet" href="/styles.css"></head><body>
+<div class="wide legal"><div class="topbar"><a class="brand" href="/">KLYP Alquileres</a></div>
+<article class="card">{body}</article></div></body></html>"""
+        self.send_bytes(200, doc.encode("utf-8"), "text/html; charset=utf-8", [("Cache-Control", "no-store")])
+
     def legal_page(self, path):
         """Páginas públicas que pide Google Play: política de privacidad y cómo borrar la cuenta."""
         e = lambda x: html.escape(x, quote=True)
@@ -2882,6 +3203,8 @@ class Handler(BaseHTTPRequestHandler):
 <li>Las personas a las que usted invite verán los datos de los apartados que usted les permita.</li>
 </ul>
 <p>No vendemos ni cedemos sus datos a nadie más.</p>
+<h2>Si nos deja su correo en la web</h2>
+<p>Si pide la plantilla de Excel, guardamos su correo, la fecha y la dirección IP desde la que dio su consentimiento, para enviarle la plantilla y, como aceptó, novedades, consejos y ofertas de KLYP Alquileres. La base legal es su consentimiento. Puede darse de baja en cualquier momento con el enlace que va al final de cada correo o escribiendo a {mail}; entonces dejamos de escribirle.</p>
 <h2>Cuánto tiempo se guardan</h2>
 <p>Mientras tenga la cuenta. Si la borra, se borra todo al momento. Recuerde que la ley le obliga a conservar las facturas que emita durante varios años: descárguelas antes de borrar la cuenta.</p>
 <h2>Sus derechos</h2>
@@ -2909,7 +3232,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_bytes(200, json.dumps(body).encode("utf-8"), "application/json", [("Cache-Control", "max-age=3600")])
 
     def static(self, path):
-        rel = {"/": "index.html", "/app": "app.html", "/admin": "admin.html"}.get(path, path.lstrip("/"))
+        rel = {"/": "index.html", "/app": "app.html", "/admin": "admin.html", "/calculadora-ipc-alquiler": "calculadora.html",
+               "/plantilla-excel-alquileres": "plantilla.html"}.get(path, path.lstrip("/"))
         root = os.path.realpath(PUBLIC)
         full = os.path.realpath(os.path.join(root, rel))
         if not full.startswith(root + os.sep) or not os.path.isfile(full):

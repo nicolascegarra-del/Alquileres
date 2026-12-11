@@ -160,6 +160,7 @@ Compruebe que quien pide el código es de verdad el titular antes de dárselo. A
 | `PRIVACY_NIF` | NIF del responsable. | Necesaria para Google Play |
 | `PRIVACY_ADDRESS` | Domicilio del responsable. | Necesaria para Google Play |
 | `PRIVACY_EMAIL` | Correo para temas de privacidad y para pedir el borrado de la cuenta. | Necesaria para Google Play |
+| `INE_IPC_SERIE` | Opcional. Serie del INE para la calculadora del IPC. Por defecto `IPC251856` (variación anual del IPC general). | No hace falta |
 | `TZ` | Zona horaria para calcular "hoy" y los retrasos | `Europe/Madrid` |
 | `PORT` | Puerto | `3000` |
 | `DATA_DIR` | Carpeta de datos | `/data` |
@@ -181,6 +182,21 @@ La app de Android es un «envoltorio» que abre `https://alquileres.klyp.es` a p
 5. Cuando la app esté publicada, ponga su enlace en `PLAY_URL` (por ejemplo `https://play.google.com/store/apps/details?id=es.klyp.alquileres`).
 
 En el formulario de Google Play ponga como política de privacidad `https://alquileres.klyp.es/privacidad` y como dirección para borrar la cuenta `https://alquileres.klyp.es/borrar-cuenta`.
+
+## Calculadora del IPC y plantilla de Excel (captación)
+
+Dos páginas públicas para atraer visitas desde Google, sin entrar en la app:
+
+- **`/calculadora-ipc-alquiler`**: se escribe la renta actual, se elige el mes del IPC (o «Otro porcentaje», por ejemplo para el IRAV) y sale la renta nueva. Incluye una invitación a probar la app y el formulario de la plantilla.
+  - El servidor descarga solo del INE la variación anual del IPC general cada 12 horas (serie `IPC251856`; se puede cambiar con la variable `INE_IPC_SERIE`). Si el INE no responde, se usa lo último guardado.
+  - En `/admin` → «IPC para la calculadora» se ve el último dato descargado y se puede corregir o añadir un mes a mano. **Después de desplegar, compruebe que los datos coinciden con los del INE.**
+- **`/plantilla-excel-alquileres`**: para recibir la plantilla hay que escribir el correo y **marcar la casilla de consentimiento** para recibir comunicaciones comerciales. La plantilla se envía sola por correo (SMTP de `/admin`).
+  - El Excel tiene cuatro hojas: «Cómo usarla», «Cobros» (un inmueble por fila y un mes por columna, con totales), «Gastos» (con lista de conceptos) y «Resumen para la Renta» (cobrado, gastos y rendimiento por inmueble). Se genera en el servidor, sin librerías.
+  - Se guarda el correo, la fecha, la IP y el texto exacto del consentimiento, como prueba. Cada correo lleva un enlace de baja (`/baja?t=…`) y la cabecera `List-Unsubscribe`.
+  - Como mucho se envía una vez cada 15 minutos al mismo correo, y 5 envíos cada 15 minutos desde la misma conexión.
+  - El texto del correo se cambia en `/admin` → «Textos de los mensajes» → «Plantilla de Excel…».
+  - En `/admin` → «Correos captados en la web» está la lista, con quién se ha dado de baja, y se descarga en CSV. **No escriba a los que están de baja.**
+- La política de privacidad explica este uso del correo.
 
 ## Privacidad y borrar la cuenta
 

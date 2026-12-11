@@ -210,9 +210,45 @@
     }).catch(function (e) { out.textContent = e.message; out.hidden = false; })
       .then(function () { b.disabled = false; b.textContent = 'Probar'; });
   });
+  /* ---------- correos captados y IPC ---------- */
+  var LEADS = [];
+  function renderLeads(ls) {
+    LEADS = ls;
+    var activos = ls.filter(function (l) { return !l.unsubscribed; }).length;
+    $('leads-resumen').textContent = ls.length + (ls.length === 1 ? ' correo' : ' correos') + ', ' + activos + ' sin darse de baja.';
+    $('leads').innerHTML = ls.length ? ls.map(function (l) {
+      return '<tr><td>' + esc(l.email) + '</td><td>' + esc(l.source) + '</td><td class="num">' + fecha(l.createdAt.slice(0, 10)) + '</td><td>' +
+        (l.unsubscribed ? '<span class="pill bad">De baja</span>' : '<span class="pill ok">Acepta correos</span>') + '</td></tr>';
+    }).join('') : '<tr><td colspan="4" class="muted">Todavía nadie ha pedido la plantilla.</td></tr>';
+  }
+  $('leads-csv').addEventListener('click', function () {
+    var q = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+    var csv = ['correo;origen;alta;consentimiento;baja'].concat(LEADS.map(function (l) {
+      return [l.email, l.source, l.createdAt, l.consentAt, l.unsubscribed || ''].map(q).join(';');
+    })).join('\r\n');
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = 'correos-web.csv'; a.click();
+  });
+  var MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  function renderIpc(d) {
+    $('ipc-estado').textContent = d.fromIne ? 'Última descarga del INE: ' + new Date(d.updatedAt * 1000).toLocaleString('es-ES') + '.'
+      : 'Todavía no se ha podido descargar nada del INE. Mientras tanto, la calculadora solo muestra los datos que ponga aquí.';
+    $('ipc').innerHTML = d.months.length ? d.months.map(function (m) {
+      var a = m.ym.split('-');
+      return '<tr><td>' + MESES[Number(a[1]) - 1] + ' de ' + a[0] + '</td><td class="num">' + String(m.pct).replace('.', ',') + ' %</td><td>' +
+        (m.manual ? '<span class="pill warn">Puesto a mano</span>' : 'INE') + '</td></tr>';
+    }).join('') : '<tr><td colspan="3" class="muted">Sin datos.</td></tr>';
+  }
+  $('ipc-guardar').addEventListener('click', function () {
+    api('PUT', '/api/admin/ipc', { ym: $('ipc-mes').value, pct: $('ipc-pct').value }).then(function (d) { renderIpc(d); toast('Dato guardado.'); })
+      .catch(function (e) { toast(e.message); });
+  });
+
   function load() {
-    return Promise.all([api('GET', '/api/admin/overview'), api('GET', '/api/admin/smtp'), api('GET', '/api/admin/ai')]).then(function (r) {
-      D = r[0]; $('panel').hidden = false; render(); renderSmtp(r[1]); renderIa(r[2]);
+    return Promise.all([api('GET', '/api/admin/overview'), api('GET', '/api/admin/smtp'), api('GET', '/api/admin/ai'),
+      api('GET', '/api/admin/leads'), api('GET', '/api/admin/ipc')]).then(function (r) {
+      D = r[0]; $('panel').hidden = false; render(); renderSmtp(r[1]); renderIa(r[2]); renderLeads(r[3].leads); renderIpc(r[4]);
       if (!PL.length) cargaPlantillas().catch(function (e) { toast(e.message); });
       var sel = $('alta-plan'), prev = sel.value;
       sel.innerHTML = D.plans.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('');
