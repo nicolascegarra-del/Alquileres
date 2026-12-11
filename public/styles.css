@@ -223,3 +223,37 @@ label.radio small{display:block;color:var(--muted);font-size:.85rem}
 .auth-logo h1{font-size:2.4rem;letter-spacing:-.03em;color:var(--accent);line-height:1}
 .auth-logo .kb-by{font-size:.85rem;font-weight:700;letter-spacing:.06em;color:var(--muted);margin-top:-.4rem}
 .app.no-tabs .topline .marca{visibility:hidden}
+
+/* ---------- Estilo Kobro (el de la portada) para la app, las páginas públicas y /admin ---------- */
+:root{--r:18px}
+h1{font-size:1.85rem;letter-spacing:-.02em}
+h2{font-size:1.2rem;letter-spacing:-.01em}
+.card,.summary,.row,.status-card{border-radius:var(--r)}
+.card,.summary{padding:1.15rem 1.2rem;box-shadow:0 1px 2px rgba(24,32,47,.04)}
+.summary .big{font-size:2rem;letter-spacing:-.02em}
+.bar{height:.6rem;border-radius:99px}
+.bar > span{border-radius:99px}
+.row{padding:.85rem .95rem;box-shadow:0 1px 2px rgba(24,32,47,.04)}
+.btn{border-radius:999px;min-height:3.1rem;font-size:1.05rem;padding:.5rem 1.3rem}
+.btn.mini{border-radius:999px;min-height:2.5rem;padding:.3rem 1rem}
+.btn.plain{background:var(--surface)}
+.seg button{border-radius:999px}
+input[type=text],input[type=tel],input[type=number],input[type=password],input[type=date],input[type=month],input[type=file],input[type=email],select,textarea{border-radius:12px;min-height:3.1rem}
+label.check{border-radius:14px}
+.msg,.err{border-radius:12px}
+.toast{border-radius:14px}
+.topline .tam button{border-radius:999px}
+.topline .marca{display:inline-flex;align-items:center;gap:.55rem}
+.topline .marca img{width:2.1rem;height:2.1rem;border-radius:9px}
+/* Pestañas: el apartado abierto se marca con un fondo suave detrás del icono */
+.tab{border-top:none;gap:4px}
+.tab svg{padding:3px 14px;box-sizing:content-box;border-radius:99px}
+.tab[aria-current="page"] svg{background:var(--accent-soft)}
+.tabs-in.many .tab svg{padding:3px 8px}
+/* Cabecera y pie de las páginas públicas (calculadora, plantilla, privacidad) */
+.pub .l-top{margin:0}
+.pub main.wide{padding-top:2rem}
+.brand img,.l-brand img{border-radius:9px}
+.brand{gap:.6rem}
+table .btn{border-radius:999px}
+.pill{white-space:nowrap}

@@ -184,6 +184,8 @@ La app de Android es un «envoltorio» que abre `https://alquileres.klyp.es` a p
 4. Google Play firma la app con su propia clave. En Play Console → **Integridad de la app → Firma de apps** copie la huella **SHA-256** de la «clave de firma de apps» y añádala a `ANDROID_SHA256` separada por una coma de la anterior. Si falta, la app se abre con una barra de dirección arriba.
 5. Cuando la app esté publicada, ponga su enlace en `PLAY_URL` (por ejemplo `https://play.google.com/store/apps/details?id=es.klyp.alquileres`).
 
+Los textos de la ficha (nombre, descripciones, borrador de «Seguridad de los datos»), las capturas, la imagen de cabecera y el icono en todos los tamaños están en la carpeta `tienda/` (ver `tienda/textos-google-play.md`).
+
 En el formulario de Google Play ponga como política de privacidad `https://alquileres.klyp.es/privacidad` y como dirección para borrar la cuenta `https://alquileres.klyp.es/borrar-cuenta`.
 
 ## Calculadora del IPC y plantilla de Excel (captación)

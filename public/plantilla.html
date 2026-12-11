@@ -10,13 +10,16 @@
 <link rel="apple-touch-icon" href="/icons/icon-180.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
 <link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/landing.css">
 </head>
-<body>
-<div class="wide">
-  <div class="topbar">
-    <a class="brand" href="/"><span class="kb"><b>Kobro</b><small>by KLYP</small></span></a>
-    <a class="btn mini" href="/app">Entrar</a>
+<body class="pub">
+<header class="l-top">
+  <div class="l-wrap l-top-in">
+    <a class="l-brand" href="/"><img src="/icons/icon-192.png" alt="" width="36" height="36"><span class="kb"><b>Kobro</b><small>by KLYP</small></span></a>
+    <nav class="l-nav"><a class="l-btn l-btn-line" href="/app">Entrar</a></nav>
   </div>
+</header>
+<main class="wide">
 
   <section class="hero">
     <div class="stack-lg">
@@ -46,8 +49,14 @@
     <p>Kobro es una app para el móvil, con letra grande, que le avisa de quién no ha pagado, calcula la subida del IPC, envía las facturas de luz y agua al inquilino y le prepara el informe para la Renta.</p>
     <a class="btn primary" href="/app?registro" style="max-width:340px">Probarla gratis 30 días</a>
   </section>
-  <p class="muted"><a href="/">Kobro</a> · <a href="/calculadora-ipc-alquiler">Calculadora del IPC</a> · <a href="/plantilla-excel-alquileres">Plantilla de Excel</a> · <a href="/privacidad">Privacidad</a></p>
-</div>
+</main>
+<footer class="l-foot">
+  <div class="l-wrap">
+    <a href="/">Inicio</a><a href="/app">Entrar</a><a href="/calculadora-ipc-alquiler">Calculadora del IPC</a>
+    <a href="/plantilla-excel-alquileres">Plantilla de Excel</a><a href="/privacidad">Privacidad</a>
+    <span>© Kobro by KLYP</span>
+  </div>
+</footer>
 <script src="/web.js"></script>
 </body>
 </html>

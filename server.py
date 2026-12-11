@@ -3158,9 +3158,14 @@ class Handler(BaseHTTPRequestHandler):
 <title>{title} · Kobro</title><meta name="theme-color" content="#2a3f9d"><meta name="robots" content="noindex">
 <link rel="icon" href="/icons/icon-192.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
-<link rel="stylesheet" href="/styles.css"></head><body>
-<div class="wide legal"><div class="topbar"><a class="brand" href="/"><span class="kb"><b>Kobro</b><small>by KLYP</small></span></a></div>
-<article class="card">{body}</article></div></body></html>"""
+<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/landing.css"></head><body class="pub">
+<header class="l-top">
+  <div class="l-wrap l-top-in">
+    <a class="l-brand" href="/"><img src="/icons/icon-192.png" alt="" width="36" height="36"><span class="kb"><b>Kobro</b><small>by KLYP</small></span></a>
+    <nav class="l-nav"><a class="l-btn l-btn-line" href="/app">Entrar</a></nav>
+  </div>
+</header>
+<main class="wide legal"><article class="card">{body}</article></main></body></html>"""
         self.send_bytes(200, doc.encode("utf-8"), "text/html; charset=utf-8", [("Cache-Control", "no-store")])
 
     def legal_page(self, path):
@@ -3216,10 +3221,15 @@ class Handler(BaseHTTPRequestHandler):
 <title>{title} · Kobro</title><meta name="theme-color" content="#2a3f9d">
 <link rel="icon" href="/icons/icon-192.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
-<link rel="stylesheet" href="/styles.css"></head><body>
-<div class="wide legal"><div class="topbar"><a class="brand" href="/"><span class="kb"><b>Kobro</b><small>by KLYP</small></span></a><a class="btn mini" href="/app">Entrar</a></div>
-<article class="card">{body}</article>
-<p class="muted"><a href="/privacidad">Política de privacidad</a> · <a href="/borrar-cuenta">Borrar mi cuenta</a></p></div></body></html>"""
+<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/landing.css"></head><body class="pub">
+<header class="l-top">
+  <div class="l-wrap l-top-in">
+    <a class="l-brand" href="/"><img src="/icons/icon-192.png" alt="" width="36" height="36"><span class="kb"><b>Kobro</b><small>by KLYP</small></span></a>
+    <nav class="l-nav"><a class="l-btn l-btn-line" href="/app">Entrar</a></nav>
+  </div>
+</header>
+<main class="wide legal"><article class="card">{body}</article>
+<p class="muted"><a href="/privacidad">Política de privacidad</a> · <a href="/borrar-cuenta">Borrar mi cuenta</a></p></main></body></html>"""
         self.send_bytes(200, doc.encode("utf-8"), "text/html; charset=utf-8", [("Cache-Control", "no-cache")])
 
     def assetlinks(self):
