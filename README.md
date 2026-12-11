@@ -134,7 +134,7 @@ En `/admin`, botón **Ver** del usuario → **Borrar datos**:
 
 ## Gestorías y administradores de fincas (cuenta Profesional)
 
-- **Alta:** se registran solas en `/app?registro=gestoria` (o desde `/gestorias` y la portada): nombre de la gestoría, persona de contacto, correo, móvil y clave, y aceptan las **condiciones para profesionales** (`/condiciones-profesionales`, con el encargo del tratamiento). Reciben el correo de activación como cualquier usuario.
+- **Alta:** se registran solas en `/app?registro=gestoria` (o desde `/profesionales` y la portada; la antigua `/gestorias` redirige allí): nombre de la gestoría, persona de contacto, correo, móvil y clave, y aceptan las **condiciones para profesionales** (`/condiciones-profesionales`, con el encargo del tratamiento). Reciben el correo de activación como cualquier usuario.
 - **Prueba:** 30 días con todo. El día 31 la cuenta **se pausa** (no se borra nada): al entrar ven «Cuenta en pausa… hable con el administrador de la app: correo». El correo se pone en `/admin` → «Correo de contacto» (si está vacío, se usa `PRIVACY_EMAIL`).
 - **En `/admin`** cada gestoría aparece con su nombre, número de clientes y estado («Prueba hasta…», «En pausa» o «Activa (paga)»), con los botones **Marcar como pagada** / **Quitar pago** y **+15 días de prueba**. El plan (Profesional o Profesional+) se cambia en el desplegable. Los clientes de una gestoría aparecen como «Cliente de…».
 - **Planes Profesional:** Profesional (29 €/mes o 290 €/año, hasta 50 inmuebles) y Profesional+ (59 €/mes o 590 €/año, hasta 150). El límite es la **suma de inmuebles de todos sus clientes**. Se editan en «Planes y límites» (marcados «Gestorías»). Los propietarios no los ven.
@@ -176,11 +176,12 @@ El servidor comprueba los permisos en cada petición; no basta con ocultar la pe
 
 ## Si un usuario olvida su clave
 
-1. El usuario le contacta por el medio indicado en `SUPPORT_CONTACT`.
-2. En `/admin`, pulse **Código de recuperación** en la fila de ese usuario. Aparece un código de 8 caracteres, válido 24 horas y de un solo uso.
-3. Dígaselo al usuario. Él pulsa «He olvidado mi clave», escribe su correo o su móvil, el código y una clave nueva, y entra directamente (si su cuenta estaba sin activar, queda activada).
+1. En la app pulsa **«He olvidado mi clave»**, escribe su correo o su móvil y pulsa **«Enviarme el enlace»**.
+2. Le llega un correo (texto editable en `/admin` → Correo y mensajes → «Recuperar la clave») con un enlace que **vale 1 hora y un solo uso**.
+3. Al abrirlo elige una clave nueva y entra directamente. Se cierran las sesiones abiertas en otros dispositivos.
 
-Compruebe que quien pide el código es de verdad el titular antes de dárselo. Además, cada usuario puede cambiar su clave desde **Cuenta** si recuerda la actual.
+- La respuesta es la misma exista o no la cuenta (no se revela quién está registrado). Como mucho 5 peticiones cada 15 minutos por correo y por conexión.
+- **Si no tiene correo o no le llega:** sigue existiendo el código de recuperación. En `/admin` pulse **Código de recuperación** en su fila (vale 24 horas, un solo uso), dígaselo, y él lo escribe en «¿Le ha dado Kobro un código de recuperación?». Compruebe antes que quien lo pide es el titular.
 
 ## Variables de entorno
 

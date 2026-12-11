@@ -524,6 +524,13 @@ TEMPLATES = {
                 "El enlace vale 48 horas. Si no ha sido usted quien ha creado la cuenta, no haga nada: sin activarla no se puede usar.\n\n"
                 "Un saludo,\nKobro",
         "vars": {"nombre": "nombre de pila", "enlace": "enlace para activar la cuenta"}},
+    "recuperar_clave": {
+        "name": "Recuperar la clave (He olvidado mi clave)", "channel": "Correo de la app",
+        "subject": "Elija una clave nueva para Kobro",
+        "body": "Hola {nombre},\n\nHemos recibido una petición para cambiar la clave de su cuenta de Kobro. "
+                "Pulse este enlace para elegir una clave nueva:\n\n{enlace}\n\nEl enlace vale 1 hora y solo se puede usar una vez.\n\n"
+                "Si no lo ha pedido usted, no haga nada: su clave sigue siendo la misma.\n\nUn saludo,\nKobro",
+        "vars": {"nombre": "nombre de pila", "enlace": "enlace para elegir la clave nueva"}},
     "alta_admin": {
         "name": "Cuenta creada por el superadmin", "channel": "Correo de la app",
         "subject": "Su cuenta de Kobro",
@@ -1567,6 +1574,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, out if out is not None else {"ok": True})
             if self.command != "GET":
                 raise ApiError(405, "Método no permitido.")
+            if path in ("/gestorias", "/gestorias.html"):  # dirección antigua: lleva a la nueva
+                return self.send_bytes(301, b"", "text/plain", [("Location", "/profesionales")])
             if path == "/baja" and self.command == "GET":
                 return self.unsubscribe()
             if path in ("/privacidad", "/borrar-cuenta", "/condiciones-profesionales"):
@@ -1691,6 +1700,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"support": SUPPORT_CONTACT}
         if r == "reset" and m == "POST":
             return self.reset(con, data)
+        if r == "reset-link" and m == "POST":
+            return self.reset_link(con, data)
         if r == "activate" and m == "POST":
             return self.activate(con, data)
         if r == "activation" and seg[1:] == ["resend"] and m == "POST":
@@ -2139,7 +2150,44 @@ class Handler(BaseHTTPRequestHandler):
         con.execute("DELETE FROM resets WHERE user_id=?", (user_id,))
         self.start_session(con, user_id)
 
+    def reset_link(self, con, data):
+        """«He olvidado mi clave»: envía al correo de la cuenta un enlace para elegir una clave nueva.
+        La respuesta es la misma exista o no la cuenta, para no revelar quién está registrado."""
+        ident = login_id(data.get("id"))
+        if not ident:
+            raise ApiError(400, "Escriba su correo o su móvil.")
+        ip = self.client_ip()
+        if too_many_fails("olvido:" + ident) or too_many_fails("olvido-ip:" + ip):
+            raise ApiError(429, "Ya le hemos enviado el correo. Revise también el correo no deseado o espere 15 minutos.")
+        note_fail("olvido:" + ident)
+        note_fail("olvido-ip:" + ip)
+        cfg = smtp_config(con)
+        if not smtp_ready(cfg):
+            raise ApiError(503, "Ahora mismo no podemos enviar correos. Pida un código de recuperación a Kobro"
+                                + (f": {SUPPORT_CONTACT}." if SUPPORT_CONTACT else "."))
+        user = self.find_user(con, ident)
+        if user and user["email"] and not user["blocked"]:
+            token = secrets.token_urlsafe(32)
+            subject, body = render(con, "recuperar_clave", {"nombre": user["name"].split()[0],
+                                                             "enlace": f"{self.base_url()}/app?clave={token}"})
+            send_mail(cfg, user["email"], subject, body)
+            con.execute("INSERT OR REPLACE INTO resets(user_id, code_hash, expires_at) VALUES(?,?,?)",
+                        (user["id"], hashlib.sha256(token.encode()).hexdigest(), int(time.time()) + 3600))
+        return {"sent": True}
+
     def reset(self, con, data):
+        token = str(data.get("token") or "").strip()
+        if token:  # enlace del correo
+            row = con.execute("SELECT u.id, u.blocked FROM resets r JOIN users u ON u.id=r.user_id WHERE r.code_hash=? AND r.expires_at>?",
+                              (hashlib.sha256(token.encode()).hexdigest(), int(time.time()))).fetchone()
+            if not row:
+                raise ApiError(400, "Este enlace ya no vale: caduca a la hora o cuando se usa. Pida otro en «He olvidado mi clave».")
+            if row["blocked"]:
+                raise ApiError(403, "Esta cuenta está desactivada. Póngase en contacto con Kobro.")
+            valid_pin(str(data.get("pin") or ""))
+            con.execute("UPDATE users SET activated_at=COALESCE(activated_at, ?) WHERE id=?", (date.today().isoformat(), row["id"]))
+            self.set_pin(con, row["id"], str(data.get("pin")))
+            return None
         phone = login_id(data.get("phone"))
         code = re.sub(r"[^A-Z0-9]", "", str(data.get("code") or "").upper())
         pin = str(data.get("pin") or "")
@@ -3520,7 +3568,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def static(self, path):
         rel = {"/": "index.html", "/app": "app.html", "/admin": "admin.html", "/calculadora-ipc-alquiler": "calculadora.html",
-               "/plantilla-excel-alquileres": "plantilla.html", "/gestorias": "gestorias.html"}.get(path, path.lstrip("/"))
+               "/plantilla-excel-alquileres": "plantilla.html", "/profesionales": "profesionales.html"}.get(path, path.lstrip("/"))
         root = os.path.realpath(PUBLIC)
         full = os.path.realpath(os.path.join(root, rel))
         if not full.startswith(root + os.sep) or not os.path.isfile(full):

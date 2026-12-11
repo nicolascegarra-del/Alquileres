@@ -33,7 +33,7 @@
   var params = new URLSearchParams(location.search);
   var S = {
     data: null, tab: 'inicio', screen: null, cartera: null, periodo: 'mes', forma: 'banco', cobroFecha: 'hoy',
-    auth: params.has('olvido') ? 'olvido' : (params.has('registro') ? 'registro' : 'login'), support: '', regPro: params.get('registro') === 'gestoria',
+    auth: params.has('clave') ? 'clave' : params.has('olvido') ? 'olvido' : (params.has('registro') ? 'registro' : 'login'), support: '', claveTok: params.get('clave') || '', regPro: params.get('registro') === 'gestoria',
     proClients: null, paused: '',
     invToken: params.get('invitacion') || '', invInfo: null, crear: null, err: '', confirm: null, busy: false,
     activar: params.get('activar') || '', pendiente: '', inactivo: '',
@@ -448,17 +448,36 @@
 
   /* ---------- acceso ---------- */
   function vOlvido() {
-    return '<button class="back" data-act="auth" data-v="login">‹ Volver a Entrar</button>' +
+    var h = '<button class="back" data-act="auth" data-v="login">‹ Volver a Entrar</button>' +
       '<header class="stack"><h1>He olvidado mi clave</h1></header>' +
-      '<section class="card"><p><b>1.</b> Pida un código de recuperación a Kobro' + (S.support ? ': <b>' + esc(S.support) + '</b>' : '') + '.</p>' +
-      '<p><b>2.</b> Escríbalo aquí con su correo o su móvil y elija una clave nueva.</p></section>' +
-      (S.err ? '<p class="err" role="alert">' + esc(S.err) + '</p>' : '') +
+      (S.err ? '<p class="err" role="alert">' + esc(S.err) + '</p>' : '');
+    if (S.olvidoEnviado) {
+      h += '<section class="status-card deal"><span class="dot">' + ICON.deal + '</span><div><p class="lbl">Revise su correo</p>' +
+        '<p>Si hay una cuenta con <b>' + esc(S.olvidoEnviado) + '</b>, le hemos enviado un enlace para elegir una clave nueva. Vale 1 hora.</p></div></section>' +
+        '<p class="muted">Si no lo ve en unos minutos, mire en el correo no deseado.</p>' +
+        '<button class="btn plain" data-act="olvido-otra">Probar con otro correo o móvil</button>';
+    } else {
+      h += '<p>Escriba su correo o su móvil y le enviaremos un enlace a su correo para elegir una clave nueva.</p>' +
+        '<form id="form-olvido-link" class="stack-lg"><label class="f">Su correo o su móvil<input type="text" id="olv-id" autocomplete="username" autocapitalize="none" required></label>' +
+        '<button class="btn primary" type="submit">Enviarme el enlace</button></form>';
+    }
+    return h + '<details class="card mas"><summary>¿Le ha dado Kobro un código de recuperación?</summary><div class="stack-lg" style="margin-top:.8rem">' +
+      '<p class="muted">Si no tiene correo o no le llega, pida un código' + (S.support ? ': <b>' + esc(S.support) + '</b>' : '') + ' y escríbalo aquí.</p>' +
       '<form id="form-olvido" class="stack-lg">' +
       '<label class="f">Su correo o su móvil<input type="text" id="olv-tel" autocomplete="username" autocapitalize="none" required></label>' +
       '<label class="f">Código de recuperación<input type="text" id="olv-codigo" maxlength="12" autocapitalize="characters" autocomplete="off" required></label>' +
       '<label class="f">Clave nueva<small>Al menos 6 números o letras. Apúntela.</small>' +
       '<input type="password" id="olv-pin" autocomplete="new-password" required minlength="6"></label>' +
-      '<button class="btn primary" type="submit">Guardar la clave y entrar</button></form>';
+      '<button class="btn" type="submit">Guardar la clave y entrar</button></form></div></details>';
+  }
+  /* Enlace del correo «He olvidado mi clave»: elegir la clave nueva. */
+  function vClaveNueva() {
+    return '<header class="stack"><h1>Elija una clave nueva</h1><p class="muted">Al guardarla entrará directamente.</p></header>' +
+      (S.err ? '<p class="err" role="alert">' + esc(S.err) + '</p>' : '') +
+      '<form id="form-clave-nueva" class="stack-lg"><label class="f">Clave nueva<small>Al menos 6 números o letras. Apúntela.</small>' +
+      '<input type="password" id="cn-pin" autocomplete="new-password" required minlength="6"></label>' +
+      '<button class="btn primary" type="submit">Guardar la clave y entrar</button></form>' +
+      '<button class="link-sec" data-act="auth" data-v="olvido">Pedir otro enlace</button>';
   }
   function vRevisar() {
     return '<header class="stack"><h1>Revise su correo</h1></header>' +
@@ -497,6 +516,7 @@
     if (S.auth === 'invitacion' && S.invInfo) return vInvitacion();
     if (S.auth === 'crear' && S.crear) return vCrear();
     if (S.auth === 'olvido') return vOlvido();
+    if (S.auth === 'clave' && S.claveTok) return vClaveNueva();
     if (S.auth === 'revisar') return vRevisar();
     var reg = S.auth === 'registro';
     return '<header class="stack auth-logo"><h1>Kobro</h1><p class="kb-by">by KLYP</p><p class="muted">Lleve la cuenta de sus alquileres desde el móvil.</p></header>' +
@@ -1566,6 +1586,7 @@
       go({ name: scr });
     }
     else if (act === 'mejorar') mejorar(b.getAttribute('data-v') || null);
+    else if (act === 'olvido-otra') { S.olvidoEnviado = ''; S.err = ''; render(false); }
     else if (act === 'reg-tipo') { S.regPro = b.getAttribute('data-v') === '1'; S.err = ''; render(false); }
     else if (act === 'ver-cliente') { S.cartera = String(id); S.tab = 'inicio'; S.screen = null; load(true).catch(fail); }
     else if (act === 'mis-clientes') { S.cartera = String(S.data.user.id); S.tab = 'clientes'; S.screen = null; S.proClients = null; load(true).catch(fail); }
@@ -1964,6 +1985,20 @@
           return api('POST', '/api/invites', { name: nombre, email: v('inv-mail'), perms: perms }).then(function (r) { enviado = r.email; S.screen = null; });
         }).then(function () { if (enviado) { window.scrollTo(0, 0); toast('Invitación enviada a ' + enviado + '.'); } });
       }
+    } else if (f === 'form-olvido-link') {
+      if (S.busy) return;
+      S.busy = true;
+      var oid = v('olv-id');
+      api('POST', '/api/reset-link', { id: oid }).then(function () { S.err = ''; S.olvidoEnviado = oid; render(false); })
+        .catch(function (e) { S.err = e.message; render(false); }).then(function () { S.busy = false; });
+    } else if (f === 'form-clave-nueva') {
+      if (S.busy) return;
+      S.busy = true;
+      api('POST', '/api/reset', { token: S.claveTok, pin: document.getElementById('cn-pin').value })
+        .then(function () { S.err = ''; S.auth = 'login'; S.claveTok = ''; history.replaceState(null, '', '/app'); return load(true); })
+        .then(function () { toast('Clave cambiada. Ya ha entrado.'); })
+        .catch(function (e) { S.err = e.message; render(false); })
+        .then(function () { S.busy = false; });
     } else if (f === 'form-olvido') {
       if (S.busy) return;
       S.busy = true;
@@ -2032,7 +2067,9 @@
   /* Enlace del correo de activación: activa la cuenta y deja la sesión abierta. */
   /* Si el enlace pide crear la contraseña o aceptar una invitación, se muestra esa pantalla y no se carga la app. */
   var inicio = Promise.resolve(true), parar = function (e) { S.err = e.message; S.auth = 'login'; S.invToken = ''; S.activar = ''; history.replaceState(null, '', '/app'); return true; };
-  if (S.invToken) {
+  if (S.claveTok) {
+    inicio = Promise.resolve(false); render(true);  // enlace de «He olvidado mi clave»: primero la clave nueva
+  } else if (S.invToken) {
     inicio = api('POST', '/api/invitation/info', { token: S.invToken }).then(function (i) { S.invInfo = i; S.auth = 'invitacion'; render(true); return false; }, parar);
   } else if (S.activar) {
     inicio = api('POST', '/api/activate', { token: S.activar, check: true }).then(function (r) {
