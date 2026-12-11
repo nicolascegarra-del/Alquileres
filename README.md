@@ -222,6 +222,15 @@ Los textos de la ficha (nombre, descripciones, borrador de «Seguridad de los da
 
 En el formulario de Google Play ponga como política de privacidad `https://alquileres.klyp.es/privacidad` y como dirección para borrar la cuenta `https://alquileres.klyp.es/borrar-cuenta`.
 
+## Avisos en el móvil
+
+- **Activarlos:** en la app, **Más → Avisos en el móvil → Activar los avisos** (el móvil pregunta si los permite). En Inicio aparece una vez el recuadro «¿Le avisamos si alguien se retrasa?».
+- **Cuándo llegan:** cada día a partir de las **10:00** (hora de `TZ`), el servidor revisa los alquileres que han pasado su día de pago sin pagar (sin contar los que están en un acuerdo de pago) y manda **un aviso por propietario** con los nuevos: «Ana Ruiz no ha pagado el alquiler de diciembre (650 €)» o, si hay varios, «Tienen pagos atrasados: Ana y Pedro. En total 1.300 €». **Cada mes impagado se avisa una sola vez.** Al pulsar el aviso se abre Pendiente.
+- **Dónde funcionan:** Android (Chrome y la app de Google Play) y ordenador. En **iPhone** solo con la app añadida a la pantalla de inicio (iOS 16.4 o posterior); la pantalla lo explica y enlaza a la guía.
+- «Enviarme un aviso de prueba» comprueba que llegan. «Desactivar los avisos en este móvil» los quita.
+- **Cómo funciona:** avisos web estándar (Web Push) sin servicios de pago. El servidor firma cada aviso con su propia clave (se crea sola la primera vez y se guarda en la base de datos) y solo «despierta» al móvil; el texto lo pide el móvil a la app, así nunca viaja por fuera. El servidor necesita poder conectarse por internet a los servicios de avisos de Google, Apple y Mozilla.
+- Los usuarios autorizados y las gestorías todavía no reciben avisos (solo el propietario de sus alquileres).
+
 ## Calculadora del IPC y plantilla de Excel (captación)
 
 Dos páginas públicas para atraer visitas desde Google, sin entrar en la app:
@@ -381,7 +390,6 @@ Todo está en el volumen `/data`. Programe una copia periódica de ese volumen (
 - Cobro automático de las suscripciones (por ejemplo con Stripe).
 - Cumplimiento de VERI*FACTU en las facturas de alquiler.
 - Recuperación de clave sin pasar por el administrador (por SMS o correo).
-- Avisos push cuando un pago se retrasa.
 - Envío de las facturas por WhatsApp sin intervención (API de WhatsApp Business de Meta).
 - Dominio propio para Kobro (hoy `alquileres.klyp.es`): cambiar también `PUBLIC_URL` en Coolify.
 - Textos de correo personalizados en `/admin` antes del cambio de nombre: si alguno dice «KLYP Alquileres», cámbielo a mano o pulse «Restaurar el original».

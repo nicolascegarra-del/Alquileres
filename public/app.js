@@ -301,6 +301,75 @@
     return h;
   }
 
+  /* ---------- avisos en el móvil ---------- */
+  function avisosPosibles() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
+  function b64aBytes(t) {
+    var p = '='.repeat((4 - t.length % 4) % 4), raw = atob((t + p).replace(/-/g, '+').replace(/_/g, '/')), out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  /* Estado de los avisos en este móvil: S.push = { key, active, aqui }. */
+  function cargarAvisos() {
+    if (S.pushPide || !avisosPosibles()) return;
+    S.pushPide = true;
+    Promise.all([api('GET', '/api/push/key'), navigator.serviceWorker.ready.then(function (r) { return r.pushManager.getSubscription(); })])
+      .then(function (x) { S.push = { key: x[0].key, active: x[0].active, aqui: !!x[1] }; render(false); })
+      .catch(function () { S.push = { error: true }; render(false); })
+      .then(function () { S.pushPide = false; });
+  }
+  function activarAvisos() {
+    if (S.busy) return;
+    S.busy = true;
+    Notification.requestPermission().then(function (perm) {
+      if (perm !== 'granted') throw new Error(perm === 'denied' ? 'Ha bloqueado los avisos. Actívelos en los ajustes del móvil.' : 'No ha dado permiso para los avisos.');
+      return navigator.serviceWorker.ready;
+    }).then(function (reg) {
+      return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64aBytes(S.push.key) });
+    }).then(function (sub) {
+      return api('POST', '/api/push/subscribe', { endpoint: sub.endpoint });
+    }).then(function () {
+      S.push.active = S.push.aqui = true; toast('Avisos activados. Le avisaremos cuando un inquilino se retrase.'); render(false);
+      try { localStorage.setItem('klyp_no_avisos', '1'); } catch (e) { /* sin almacenamiento */ }
+    }).catch(function (e) { toast(e.message || 'No se han podido activar los avisos en este móvil.'); render(false); })
+      .then(function () { S.busy = false; });
+  }
+  function desactivarAvisos() {
+    navigator.serviceWorker.ready.then(function (r) { return r.pushManager.getSubscription(); }).then(function (sub) {
+      return api('POST', '/api/push/unsubscribe', { endpoint: sub ? sub.endpoint : '' }).then(function () { return sub && sub.unsubscribe(); });
+    }).then(function () { S.push.aqui = false; S.push.active = false; toast('Avisos desactivados en este móvil.'); render(false); })
+      .catch(function () { toast('No se han podido desactivar. Inténtelo otra vez.'); });
+  }
+  function vAvisos() {
+    var h = '<button class="back" data-act="volver">‹ Más</button><header class="stack"><h1>Avisos en el móvil</h1>' +
+      '<p class="muted">Cada mañana, si un inquilino ha pasado su día de pago sin pagar, le llegará un aviso al móvil, aunque no tenga la app abierta. Solo una vez por cada mes impagado.</p></header>';
+    if (!avisosPosibles()) {
+      return h + (sistema() === 'ios' && !instalada()
+        ? '<section class="card mejora"><h2>Primero, ponga la app en la pantalla de inicio</h2><p>En iPhone los avisos solo funcionan con la app añadida a la pantalla de inicio. Después, ábrala desde ahí y vuelva a esta pantalla.</p>' +
+          '<button class="btn primary" data-act="ir" data-screen="instalar">Ver cómo hacerlo</button></section>'
+        : '<section class="card"><p>Este navegador no permite avisos. Pruebe con Chrome o con la app instalada en el móvil.</p></section>');
+    }
+    if (!S.push) { cargarAvisos(); return h + '<p class="muted">Un momento…</p>'; }
+    if (S.push.error) return h + '<p class="err">No se ha podido comprobar los avisos. Inténtelo más tarde.</p>';
+    if (Notification.permission === 'denied') {
+      return h + '<section class="card"><h2>Los avisos están bloqueados</h2><p>Para activarlos, abra los <b>ajustes del móvil</b>, busque <b>Notificaciones</b>, después <b>Kobro</b> (o el navegador) y permítalas. Luego vuelva aquí.</p></section>';
+    }
+    if (S.push.aqui && Notification.permission === 'granted') {
+      return h + '<section class="status-card ok"><span class="dot">' + ICON.ok + '</span><div><p class="lbl">Avisos activados</p><p>En este móvil le llegarán los avisos de retrasos.</p></div></section>' +
+        '<button class="btn" data-act="aviso-prueba">Enviarme un aviso de prueba</button>' +
+        '<button class="link-sec" data-act="avisos-off">Desactivar los avisos en este móvil</button>';
+    }
+    return h + '<button class="btn primary" data-act="avisos-on">Activar los avisos</button>' +
+      '<p class="muted">El móvil le preguntará si permite los avisos de Kobro: pulse <b>Permitir</b>.</p>';
+  }
+  /* Recuadro en Inicio para descubrir los avisos (una vez; se puede cerrar). */
+  function avisoAvisos() {
+    var oculto = false;
+    try { oculto = localStorage.getItem('klyp_no_avisos') === '1'; } catch (e) { /* sin almacenamiento */ }
+    if (oculto || !avisosPosibles() || !esPropietario() || esGestoria() || Notification.permission !== 'default') return '';
+    return '<section class="card instalar-aviso"><h2>¿Le avisamos si alguien se retrasa?</h2><p>Le llegará un aviso al móvil cuando un inquilino pase su día de pago sin pagar.</p>' +
+      '<div class="btn-row"><button class="btn primary" data-act="cuenta-avisos">Activar avisos</button><button class="btn plain" data-act="no-avisos">Ahora no</button></div></section>';
+  }
+
   /* ---------- tener la app en el móvil ---------- */
   var pedirInstalar = null; // aviso de instalación de Chrome en Android (un toque para instalar)
   window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); pedirInstalar = e; if (S.data && !S.screen) render(false); });
@@ -430,6 +499,7 @@
       if (d.user.fontScale && d.user.fontScale !== S.fs) fijarTam(d.user.fontScale, false);
       try { localStorage.setItem('klyp_cartera', S.cartera); } catch (e) { /* sin almacenamiento */ }
       if (S.screen && S.screen.id && !prop(S.screen.id)) S.screen = null;
+      if (params.has('tab')) { S.tab = params.get('tab'); params.delete('tab'); history.replaceState(null, '', '/app'); }
       if (params.has('borrar')) { params.delete('borrar'); history.replaceState(null, '', '/app'); S.tab = 'cuenta'; S.screen = { name: 'borrar-cuenta' }; }
       render(top);
     });
@@ -627,7 +697,7 @@
       '<section class="card"><h2>Informe anual en PDF</h2><p class="muted">Resumen del año con gráficos: lo cobrado de alquileres y suministros, lo pendiente, la deuda, la ocupación y el detalle por inmueble.</p>' +
       '<div class="grid2"><label class="f">Año<select id="inf-year">' + [h.y, h.y - 1].map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select></label>' +
       (feat('impuestos') ? '<a class="btn primary" id="inf-link" style="align-self:end" download href="/api/report?year=' + h.y + '&cartera=' + encodeURIComponent(S.cartera || '') + '">Descargar el informe</a>'
-        : '<button class="btn primary" style="align-self:end" data-act="mejorar" data-v="impuestos">Descargar el informe</button>') + '</div></section>' + avisoInstalar();
+        : '<button class="btn primary" style="align-self:end" data-act="mejorar" data-v="impuestos">Descargar el informe</button>') + '</div></section>' + avisoAvisos() + avisoInstalar();
   }
   function filaAcuerdo(a) {
     var e = estAc(a);
@@ -1480,6 +1550,7 @@
       menu.push('<button class="row menu" data-act="cuenta-sec" data-v="' + x.id + '"><span><span class="t">' + esc(x.t) + '</span>' +
         (x.s ? '<br><span class="s">' + esc(x.s) + '</span>' : '') + '</span><span class="amt">›</span></button>');
     });
+    if (!esGestoria() || !enMisClientes()) menu.push('<button class="row menu" data-act="ir" data-screen="avisos"><span><span class="t">Avisos en el móvil</span><br><span class="s">Cuando un inquilino se retrasa</span></span><span class="amt">›</span></button>');
     if (!instalada()) menu.push('<button class="row menu" data-act="ir" data-screen="instalar"><span><span class="t">Tener la app en el móvil</span><br><span class="s">Ábrala con un solo toque</span></span><span class="amt">›</span></button>');
     h += '<div class="list">' + menu.join('') + '</div>' +
       (d.user.isAdmin ? '<a class="btn" href="/admin">Panel de administración</a>' : '') +
@@ -1538,6 +1609,7 @@
       else if (s && s.name === 'mejorar') h = vMejorar(s);
       else if (s && s.name === 'cobrar-todo') h = vCobrarTodo(s);
       else if (s && s.name === 'cuenta-sec') h = vCuentaSec(s);
+      else if (s && s.name === 'avisos') h = vAvisos();
       else if (s && s.name === 'nuevo-cliente') h = vNuevoCliente();
       else if (s && s.name === 'cliente') h = vCliente(s);
       else if (s && s.name === 'borrar-cuenta') h = vBorrarCuenta();
@@ -1586,6 +1658,11 @@
       go({ name: scr });
     }
     else if (act === 'mejorar') mejorar(b.getAttribute('data-v') || null);
+    else if (act === 'avisos-on') activarAvisos();
+    else if (act === 'avisos-off') desactivarAvisos();
+    else if (act === 'aviso-prueba') run(function () { return api('POST', '/api/push/test', {}); }, 'Aviso enviado: le llegará en unos segundos.');
+    else if (act === 'cuenta-avisos') { S.tab = 'cuenta'; go({ name: 'avisos' }); }
+    else if (act === 'no-avisos') { try { localStorage.setItem('klyp_no_avisos', '1'); } catch (e) { /* sin almacenamiento */ } render(false); }
     else if (act === 'olvido-otra') { S.olvidoEnviado = ''; S.err = ''; render(false); }
     else if (act === 'reg-tipo') { S.regPro = b.getAttribute('data-v') === '1'; S.err = ''; render(false); }
     else if (act === 'ver-cliente') { S.cartera = String(id); S.tab = 'inicio'; S.screen = null; load(true).catch(fail); }

@@ -331,6 +331,11 @@ def init_db():
                 "unsubscribed_at TEXT, sent_count INTEGER NOT NULL DEFAULT 0, last_sent_at TEXT, created_at TEXT NOT NULL)")
     con.execute("CREATE TABLE IF NOT EXISTS pro_clients(id INTEGER PRIMARY KEY, pro_id INTEGER NOT NULL REFERENCES users(id), "
                 "owner_id INTEGER NOT NULL REFERENCES users(id), access TEXT NOT NULL DEFAULT 'none', created_at TEXT NOT NULL, ended_at TEXT)")
+    con.execute("CREATE TABLE IF NOT EXISTS push_subs(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), "
+                "endpoint TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)")
+    con.execute("CREATE TABLE IF NOT EXISTS push_sent(user_id INTEGER NOT NULL, item TEXT NOT NULL, sent_at TEXT NOT NULL, PRIMARY KEY(user_id, item))")
+    con.execute("CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), "
+                "title TEXT NOT NULL, body TEXT NOT NULL, url TEXT NOT NULL DEFAULT '/app', created_at TEXT NOT NULL)")
     con.execute("CREATE TABLE IF NOT EXISTS plan_requests(user_id INTEGER PRIMARY KEY REFERENCES users(id), "
                 "plan_id INTEGER NOT NULL REFERENCES plans(id), created_at TEXT NOT NULL)")
     if not con.execute("SELECT 1 FROM plans").fetchone():
@@ -649,6 +654,160 @@ def send_mail(cfg, to, subject, body, attachment=None, filename="factura.pdf", m
 
 CONSENT_TEXT = ("Acepto recibir por correo electrónico la plantilla y comunicaciones comerciales de Kobro by KLYP "
                 "(novedades, consejos y ofertas). Puedo darme de baja cuando quiera.")
+
+# ---------- avisos en el móvil (Web Push sin contenido cifrado: el móvil pide el texto a /api/avisos/ultimo) ----------
+_P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff
+_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551
+_G = (0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296,
+      0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5)
+
+
+def _ec_add(a, b):
+    if a is None:
+        return b
+    if b is None:
+        return a
+    if a[0] == b[0] and (a[1] + b[1]) % _P == 0:
+        return None
+    if a == b:
+        m = (3 * a[0] * a[0] - 3) * pow(2 * a[1], -1, _P) % _P
+    else:
+        m = (b[1] - a[1]) * pow(b[0] - a[0], -1, _P) % _P
+    x = (m * m - a[0] - b[0]) % _P
+    return x, (m * (a[0] - x) - a[1]) % _P
+
+
+def _ec_mul(k, pt=_G):
+    out = None
+    while k:
+        if k & 1:
+            out = _ec_add(out, pt)
+        pt = _ec_add(pt, pt)
+        k >>= 1
+    return out
+
+
+def _b64u(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def vapid_keys(con):
+    """Par de claves del servidor para firmar los avisos. Se crea una sola vez y se guarda."""
+    row = con.execute("SELECT value FROM settings WHERE key='vapid'").fetchone()
+    if row:
+        d = json.loads(row["value"])
+        return int(d["priv"], 16), d["pub"]
+    priv = secrets.randbelow(_N - 1) + 1
+    x, y = _ec_mul(priv)
+    pub = _b64u(b"\x04" + x.to_bytes(32, "big") + y.to_bytes(32, "big"))
+    con.execute("INSERT INTO settings(key, value) VALUES('vapid', ?)", (json.dumps({"priv": format(priv, "x"), "pub": pub}),))
+    con.commit()
+    return priv, pub
+
+
+def _es256(priv, msg):
+    z = int.from_bytes(hashlib.sha256(msg).digest(), "big")
+    while True:
+        k = secrets.randbelow(_N - 1) + 1
+        r = _ec_mul(k)[0] % _N
+        s = pow(k, -1, _N) * (z + r * priv) % _N
+        if r and s:
+            return r.to_bytes(32, "big") + s.to_bytes(32, "big")
+
+
+def vapid_header(con, endpoint):
+    priv, pub = vapid_keys(con)
+    aud = "{0.scheme}://{0.netloc}".format(urlsplit(endpoint))
+    contact = contact_email(con) or "avisos@kobro.app"
+    head = _b64u(json.dumps({"typ": "JWT", "alg": "ES256"}, separators=(",", ":")).encode())
+    body = _b64u(json.dumps({"aud": aud, "exp": int(time.time()) + 12 * 3600,
+                             "sub": "mailto:" + contact if "@" in contact else "mailto:avisos@kobro.app"}, separators=(",", ":")).encode())
+    sig = _b64u(_es256(priv, f"{head}.{body}".encode()))
+    return f"vapid t={head}.{body}.{sig}, k={pub}"
+
+
+def push_send(con, user_id, title, body, url="/app"):
+    """Guarda el aviso y despierta los móviles del usuario. Devuelve cuántos lo han recibido."""
+    con.execute("INSERT INTO notices(user_id, title, body, url, created_at) VALUES(?,?,?,?,?)",
+                (user_id, title[:120], body[:400], url, datetime.now().isoformat(timespec="seconds")))
+    con.commit()
+    ok = 0
+    for sub in con.execute("SELECT * FROM push_subs WHERE user_id=?", (user_id,)).fetchall():
+        req = urllib.request.Request(sub["endpoint"], data=b"", method="POST", headers={
+            "TTL": "86400", "Urgency": "normal", "Content-Length": "0", "Authorization": vapid_header(con, sub["endpoint"])})
+        try:
+            with urllib.request.urlopen(req, timeout=15):
+                ok += 1
+        except urllib.error.HTTPError as e:
+            if e.code in (404, 410):  # el móvil ya no acepta avisos: se olvida
+                con.execute("DELETE FROM push_subs WHERE id=?", (sub["id"],))
+                con.commit()
+            else:
+                print("Aviso no enviado:", e.code, sub["endpoint"][:60], flush=True)
+        except (urllib.error.URLError, OSError) as e:
+            print("Aviso no enviado:", e, flush=True)
+    return ok
+
+
+PUSH_HOUR = 10  # hora (de España) a la que se revisan los retrasos cada día
+
+
+def push_retrasos(force=False):
+    """Una vez al día: avisa a cada propietario con avisos activados de los alquileres que han pasado su día sin pagar.
+    Cada mes impagado se avisa una sola vez."""
+    now = datetime.now()
+    con = db()
+    try:
+        if not force:
+            if now.hour < PUSH_HOUR:
+                return 0
+            hecho = con.execute("SELECT value FROM settings WHERE key='push_dia'").fetchone()
+            if hecho and hecho["value"] == now.date().isoformat():
+                return 0
+            con.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('push_dia', ?)", (now.date().isoformat(),))
+            con.commit()
+        total = 0
+        h = Handler.__new__(Handler)
+        full = {k: True for k in PERMS}
+        lv = dict(levels(full), perms=full)
+        today = date.today()
+        ym_now = today.year * 12 + today.month - 1
+        for uid in [r["user_id"] for r in con.execute("SELECT DISTINCT user_id FROM push_subs")]:
+            u = con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+            if not u or u["blocked"] or is_authorized(con, u) or is_gestoria(u):
+                continue
+            st = h.state(con, u, uid, "owner", lv)
+            nuevos = []
+            for p in st["properties"]:
+                for ct in p["contracts"]:
+                    for mo in ct["months"]:
+                        falta = round(mo["rent"] * 100) - round(mo["paid"] * 100)
+                        vencido = mo["ym"] < ym_now or mo["due"] < today.day
+                        if falta > 0 and not mo["agreementId"] and vencido:
+                            item = f"r:{ct['id']}:{mo['ym']}"
+                            if not con.execute("SELECT 1 FROM push_sent WHERE user_id=? AND item=?", (uid, item)).fetchone():
+                                nuevos.append((item, ct["tenant"], mo["ym"], falta))
+            if not nuevos:
+                continue
+            meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+            euros = lambda c: (f"{c / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".").replace(",00", "")) + " €"
+            if len(nuevos) == 1:
+                _, quien, ym, falta = nuevos[0]
+                title, body = "Alquiler sin pagar", f"{quien} no ha pagado el alquiler de {meses[ym % 12]} ({euros(falta)})."
+            else:
+                nombres = sorted({n[1].split()[0] for n in nuevos})
+                lista = ", ".join(nombres[:-1]) + " y " + nombres[-1] if len(nombres) > 1 else nombres[0]
+                title = f"{len(nuevos)} alquileres sin pagar"
+                body = f"Tienen pagos atrasados: {lista}. En total {euros(sum(n[3] for n in nuevos))}."
+            if push_send(con, uid, title, body, "/app?tab=pendiente"):
+                for item, *_ in nuevos:
+                    con.execute("INSERT OR IGNORE INTO push_sent(user_id, item, sent_at) VALUES(?,?,?)", (uid, item, now.isoformat(timespec="seconds")))
+                con.commit()
+                total += 1
+        return total
+    finally:
+        con.close()
+
 
 # ---------- IPC del INE (para la calculadora pública) ----------
 INE_IPC_SERIE = os.environ.get("INE_IPC_SERIE", "IPC251856").strip() or "IPC251856"  # Total nacional, índice general, variación anual
@@ -1172,7 +1331,14 @@ def auto_invoices(today=None):
 
 
 def scheduler():
+    ultimo_push = 0
     while True:
+        if time.time() - ultimo_push > 600:
+            ultimo_push = time.time()
+            try:
+                push_retrasos()
+            except Exception:
+                traceback.print_exc()
         try:
             auto_invoices()
         except Exception:
@@ -1185,7 +1351,7 @@ def scheduler():
                 con.close()
         except Exception:
             traceback.print_exc()
-        time.sleep(3600)
+        time.sleep(600)
 
 
 # ---------- informe anual ----------
@@ -1722,6 +1888,11 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(403, paused_msg(con), "paused")
         if r == "pro":
             return self.pro_api(con, user, m, seg[1:], data)
+        if r == "push":
+            return self.push_api(con, user, m, seg[1:], data)
+        if r == "avisos" and seg[1:] == ["ultimo"] and m == "GET":
+            n = con.execute("SELECT * FROM notices WHERE user_id=? ORDER BY id DESC LIMIT 1", (user["id"],)).fetchone()
+            return {"title": n["title"], "body": n["body"], "url": n["url"]} if n else {"title": "Kobro", "body": "Tiene avisos nuevos.", "url": "/app"}
         if r == "me" and m == "GET":
             return {"user": user_json(user)}
         if r == "me" and seg[1:] == ["fiscal"] and m == "PUT":
@@ -3128,6 +3299,31 @@ class Handler(BaseHTTPRequestHandler):
                 pass
         return {"properties": 0 if mode == "todo" else len(props), "contracts": 0 if mode == "todo" else len(cids)}
 
+    # ---------- avisos en el móvil ----------
+    def push_api(self, con, user, m, seg, data):
+        if seg == ["key"] and m == "GET":
+            return {"key": vapid_keys(con)[1],
+                    "active": bool(con.execute("SELECT 1 FROM push_subs WHERE user_id=?", (user["id"],)).fetchone())}
+        endpoint = str(data.get("endpoint") or "").strip()
+        if seg == ["subscribe"] and m == "POST":
+            if not endpoint.startswith("https://") or len(endpoint) > 1000:
+                raise ApiError(400, "Este móvil no permite avisos.")
+            con.execute("INSERT OR REPLACE INTO push_subs(user_id, endpoint, created_at) VALUES(?,?,?)",
+                        (user["id"], endpoint, date.today().isoformat()))
+            return None
+        if seg == ["unsubscribe"] and m == "POST":
+            if endpoint:
+                con.execute("DELETE FROM push_subs WHERE user_id=? AND endpoint=?", (user["id"], endpoint))
+            else:
+                con.execute("DELETE FROM push_subs WHERE user_id=?", (user["id"],))
+            return None
+        if seg == ["test"] and m == "POST":
+            con.commit()
+            if not push_send(con, user["id"], "Avisos activados", "Así le avisaremos cuando un inquilino se retrase en el pago.", "/app?tab=pendiente"):
+                raise ApiError(502, "No se ha podido enviar el aviso a este móvil. Pruebe a desactivar los avisos y activarlos otra vez.")
+            return None
+        raise ApiError(404, "No encontrado.")
+
     # ---------- gestorías ----------
     def pro_info(self, con, user):
         plan = con.execute("SELECT * FROM plans WHERE id=?", (user["plan_id"],)).fetchone()
@@ -3267,6 +3463,8 @@ class Handler(BaseHTTPRequestHandler):
         con.execute("DELETE FROM members WHERE owner_id=? OR user_id=?", (uid, uid))
         con.execute("DELETE FROM invites WHERE owner_id=?", (uid,))
         con.execute("DELETE FROM plan_requests WHERE user_id=?", (uid,))
+        for t in ("push_subs", "push_sent", "notices"):
+            con.execute(f"DELETE FROM {t} WHERE user_id=?", (uid,))
         con.execute("DELETE FROM pro_clients WHERE pro_id=? OR owner_id=?", (uid, uid))
         con.execute("DELETE FROM users WHERE id=?", (uid,))
         con.commit()

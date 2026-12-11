@@ -1,6 +1,6 @@
 /* Service worker: guarda la pantalla de la app para que abra aunque falle la conexión.
    Los datos (/api) y las facturas (/factura) nunca se guardan: siempre van al servidor. */
-const CACHE = 'klyp-alquileres-v25';
+const CACHE = 'klyp-alquileres-v26';
 const SHELL = ['/app', '/styles.css', '/app.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -24,4 +24,25 @@ self.addEventListener('fetch', (e) => {
       return res;
     }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || Response.error()))
   );
+});
+
+/* Avisos en el móvil: el servidor solo «despierta» al móvil; el texto se pide a /api/avisos/ultimo. */
+self.addEventListener('push', (e) => {
+  e.waitUntil(
+    fetch('/api/avisos/ultimo', { credentials: 'include', cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : { title: 'Kobro', body: 'Tiene avisos nuevos.', url: '/app' }))
+      .catch(() => ({ title: 'Kobro', body: 'Tiene avisos nuevos.', url: '/app' }))
+      .then((d) => self.registration.showNotification(d.title || 'Kobro', {
+        body: d.body || '', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', lang: 'es', tag: 'kobro-aviso', renotify: true,
+        data: { url: d.url || '/app' }
+      }))
+  );
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || '/app';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((ws) => {
+    for (const w of ws) { if (new URL(w.url).pathname.startsWith('/app') && 'focus' in w) { w.navigate(url); return w.focus(); } }
+    return self.clients.openWindow(url);
+  }));
 });
