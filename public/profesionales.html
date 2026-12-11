@@ -102,6 +102,14 @@
     </div>
   </section>
 
+  <section class="l-sec">
+    <div class="l-wrap">
+      <h2 class="l-h2">¿Es asesor fiscal? Para usted, gratis.</h2>
+      <p class="l-lead">Sus clientes le dan acceso desde su app y usted descarga, de una vez, el informe anual y las facturas de todos ellos para la Renta. Sin pagar nada.</p>
+      <p><a class="l-btn l-btn-main" href="/app?registro=asesor">Crear mi cuenta de asesor</a></p>
+    </div>
+  </section>
+
   <section class="l-sec l-alt">
     <div class="l-wrap l-faq">
       <h2 class="l-h2">Preguntas frecuentes</h2>
@@ -149,6 +157,14 @@
         '<a class="l-btn ' + (rec ? 'l-btn-main' : 'l-btn-line') + '" href="/app?registro=gestoria">Probar 30 días gratis</a></div>';
     }).join('');
   }).catch(function () { document.getElementById('planes').innerHTML = '<p class="muted">No se han podido cargar los planes.</p>'; });
+})();
+</script>
+<script>
+(function () {
+  try {
+    var r = new URLSearchParams(location.search).get('ref');
+    if (r && /^[A-Za-z0-9]{4,16}$/.test(r)) localStorage.setItem('kobro_ref', r);
+  } catch (e) {}
 })();
 </script>
 </body>

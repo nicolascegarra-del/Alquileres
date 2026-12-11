@@ -304,6 +304,7 @@ def init_db():
                             ("plans", "f_facturas", "INTEGER NOT NULL DEFAULT 1"),
                             ("users", "trial_plan_id", "INTEGER"), ("users", "trial_until", "TEXT"),
                             ("users", "org_name", "TEXT NOT NULL DEFAULT ''"), ("users", "pro_paid", "INTEGER NOT NULL DEFAULT 0"),
+                            ("users", "org_logo", "TEXT NOT NULL DEFAULT ''"), ("users", "ref_code", "TEXT"), ("users", "referred_by", "INTEGER"),
                             ("plans", "kind", "TEXT NOT NULL DEFAULT 'owner'")):
         if col not in [c["name"] for c in con.execute(f"PRAGMA table_info({table})")]:
             con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
@@ -331,6 +332,8 @@ def init_db():
                 "unsubscribed_at TEXT, sent_count INTEGER NOT NULL DEFAULT 0, last_sent_at TEXT, created_at TEXT NOT NULL)")
     con.execute("CREATE TABLE IF NOT EXISTS pro_clients(id INTEGER PRIMARY KEY, pro_id INTEGER NOT NULL REFERENCES users(id), "
                 "owner_id INTEGER NOT NULL REFERENCES users(id), access TEXT NOT NULL DEFAULT 'none', created_at TEXT NOT NULL, ended_at TEXT)")
+    con.execute("CREATE TABLE IF NOT EXISTS pro_staff(id INTEGER PRIMARY KEY, pro_id INTEGER NOT NULL REFERENCES users(id), "
+                "user_id INTEGER NOT NULL UNIQUE REFERENCES users(id), perms TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL)")
     con.execute("CREATE TABLE IF NOT EXISTS push_subs(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), "
                 "endpoint TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)")
     con.execute("CREATE TABLE IF NOT EXISTS push_sent(user_id INTEGER NOT NULL, item TEXT NOT NULL, sent_at TEXT NOT NULL, PRIMARY KEY(user_id, item))")
@@ -469,7 +472,7 @@ def levels(perms):
 def is_authorized(con, u):
     """Usuario autorizado: ayuda a uno o más propietarios y no tiene alquileres propios.
     Las cuentas que ya tienen inmuebles propios siguen siendo de propietario."""
-    if u["account_type"] in ("owner", "gestoria") or is_admin(u):
+    if u["account_type"] in ("owner", "gestoria", "empleado", "asesor") or is_admin(u):
         return False
     if u["account_type"] == "authorized":
         return True
@@ -548,6 +551,19 @@ TEMPLATES = {
         "body": "Hola {nombre},\n\n{gestoria} lleva sus alquileres con Kobro y le ha dado acceso para que pueda verlos desde el móvil.\n\n"
                 "Pulse este enlace para crear su contraseña y entrar:\n\n{enlace}\n\nEl enlace vale 7 días.\n\nUn saludo,\nKobro",
         "vars": {"nombre": "nombre de pila del propietario", "gestoria": "nombre de la gestoría", "enlace": "enlace para crear la contraseña"}},
+    "alta_empleado": {
+        "name": "Empleado dado de alta por una gestoría", "channel": "Correo de la app",
+        "subject": "{gestoria} le ha dado acceso a Kobro",
+        "body": "Hola {nombre},\n\n{gestoria} le ha dado acceso a Kobro para llevar los alquileres de sus clientes.\n\n"
+                "Pulse este enlace para crear su contraseña y entrar:\n\n{enlace}\n\nEl enlace vale 7 días.\n\nUn saludo,\nKobro",
+        "vars": {"nombre": "nombre de pila del empleado", "gestoria": "nombre de la gestoría", "enlace": "enlace para crear la contraseña"}},
+    "invitacion_asesor": {
+        "name": "Invitación a un asesor fiscal", "channel": "Correo de la app",
+        "subject": "{propietario} le da acceso a sus alquileres para la Renta",
+        "body": "Hola {nombre},\n\n{propietario} lleva sus alquileres con Kobro y le da acceso, gratis y solo para consultar, a su informe anual "
+                "y a sus facturas de cada trimestre, para preparar sus impuestos.\n\nPulse este enlace para entrar:\n\n{enlace}\n\n"
+                "El enlace vale 7 días. Si ya tiene cuenta en Kobro, entre con su clave de siempre.\n\nUn saludo,\nKobro",
+        "vars": {"nombre": "nombre de pila del asesor", "propietario": "quien le invita", "enlace": "enlace para entrar"}},
     "fin_gestoria": {
         "name": "La gestoría deja de llevar a un cliente", "channel": "Correo de la app",
         "subject": "Sus alquileres en Kobro",
@@ -772,34 +788,56 @@ def push_retrasos(force=False):
         lv = dict(levels(full), perms=full)
         today = date.today()
         ym_now = today.year * 12 + today.month - 1
+        meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+        euros = lambda c: (f"{c / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".").replace(",00", "")) + " €"
         for uid in [r["user_id"] for r in con.execute("SELECT DISTINCT user_id FROM push_subs")]:
             u = con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-            if not u or u["blocked"] or is_authorized(con, u) or is_gestoria(u):
+            if not u or u["blocked"] or is_asesor(u):
                 continue
-            st = h.state(con, u, uid, "owner", lv)
+            # De quién son los alquileres que revisa esta persona: los suyos, los de quien le invitó a ayudarle
+            # (si cobra, hace acuerdos o reclama) y los clientes de su gestoría.
+            carteras = {}
+            if not is_authorized(con, u) and not is_gestoria(u):
+                carteras[uid] = None
+            for mrow in con.execute("SELECT m.*, o.name AS owner_name FROM members m JOIN users o ON o.id=m.owner_id "
+                                    "WHERE m.user_id=? AND m.role NOT IN ('asesor', 'gestoria')", (uid,)).fetchall():
+                pm = member_perms(mrow)
+                if pm["cobros"] or pm["acuerdos"] or pm["contactar"]:
+                    carteras[mrow["owner_id"]] = mrow["owner_name"]
+            if is_gestoria(u):
+                g, sp = pro_ctx(con, u)
+                if g and pro_active(g) and (sp.get("cobros") or sp.get("contactar") or sp.get("acuerdos")):
+                    for c in con.execute("SELECT u.id, u.name FROM pro_clients c JOIN users u ON u.id=c.owner_id "
+                                         "WHERE c.pro_id=? AND c.ended_at IS NULL", (g["id"],)):
+                        carteras[c["id"]] = c["name"]
             nuevos = []
-            for p in st["properties"]:
-                for ct in p["contracts"]:
-                    for mo in ct["months"]:
-                        falta = round(mo["rent"] * 100) - round(mo["paid"] * 100)
-                        vencido = mo["ym"] < ym_now or mo["due"] < today.day
-                        if falta > 0 and not mo["agreementId"] and vencido:
-                            item = f"r:{ct['id']}:{mo['ym']}"
-                            if not con.execute("SELECT 1 FROM push_sent WHERE user_id=? AND item=?", (uid, item)).fetchone():
-                                nuevos.append((item, ct["tenant"], mo["ym"], falta))
+            for oid, etiqueta in carteras.items():
+                o = con.execute("SELECT * FROM users WHERE id=?", (oid,)).fetchone()
+                if not o or o["blocked"]:
+                    continue
+                st = h.state(con, o, oid, "owner", lv)
+                for p in st["properties"]:
+                    for ct in p["contracts"]:
+                        for mo in ct["months"]:
+                            falta = round(mo["rent"] * 100) - round(mo["paid"] * 100)
+                            vencido = mo["ym"] < ym_now or mo["due"] < today.day
+                            if falta > 0 and not mo["agreementId"] and vencido:
+                                item = f"r:{ct['id']}:{mo['ym']}"
+                                if not con.execute("SELECT 1 FROM push_sent WHERE user_id=? AND item=?", (uid, item)).fetchone():
+                                    nuevos.append((item, ct["tenant"], mo["ym"], falta, etiqueta))
             if not nuevos:
                 continue
-            meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
-            euros = lambda c: (f"{c / 100:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".").replace(",00", "")) + " €"
             if len(nuevos) == 1:
-                _, quien, ym, falta = nuevos[0]
-                title, body = "Alquiler sin pagar", f"{quien} no ha pagado el alquiler de {meses[ym % 12]} ({euros(falta)})."
+                _, quien, ym, falta, de = nuevos[0]
+                title = "Alquiler sin pagar"
+                body = f"{quien}{f' (de {de})' if de else ''} no ha pagado el alquiler de {meses[ym % 12]} ({euros(falta)})."
             else:
-                nombres = sorted({n[1].split()[0] for n in nuevos})
+                nombres = sorted({n[1].split()[0] + (f" ({n[4]})" if n[4] else "") for n in nuevos})
                 lista = ", ".join(nombres[:-1]) + " y " + nombres[-1] if len(nombres) > 1 else nombres[0]
                 title = f"{len(nuevos)} alquileres sin pagar"
                 body = f"Tienen pagos atrasados: {lista}. En total {euros(sum(n[3] for n in nuevos))}."
-            if push_send(con, uid, title, body, "/app?tab=pendiente"):
+            url = "/app?tab=pendiente" if len(carteras) == 1 and uid in carteras else "/app"
+            if push_send(con, uid, title, body, url):
                 for item, *_ in nuevos:
                     con.execute("INSERT OR IGNORE INTO push_sent(user_id, item, sent_at) VALUES(?,?,?)", (uid, item, now.isoformat(timespec="seconds")))
                 con.commit()
@@ -1012,6 +1050,7 @@ def rent_template_xlsx():
 
 FEATURES = ("suministros", "impuestos", "facturas")
 TRIAL_DAYS = 30
+REF_DAYS = 60  # regalo por cada recomendación (para quien recomienda y para quien llega)
 # Qué plan incluye cada cosa, para decirlo en el aviso de «Mejore su plan».
 FEATURE_TEXT = {"suministros": "Las facturas de luz, agua y otros suministros",
                 "impuestos": "El apartado Impuestos y el informe anual",
@@ -1059,12 +1098,63 @@ def owner_plan(con, owner_id):
 
 
 def is_gestoria(u):
-    return u["account_type"] == "gestoria"
+    """Cuenta de gestoría o de uno de sus empleados (trabajan con los clientes de la gestoría)."""
+    return u["account_type"] in ("gestoria", "empleado")
+
+
+def is_asesor(u):
+    return u["account_type"] == "asesor"
+
+
+STAFF_PERMS = PERMS + ("clientes",)
+
+
+def pro_ctx(con, u):
+    """(gestoría, permisos) de una cuenta de gestoría o de empleado. La gestoría tiene todos los permisos."""
+    if u["account_type"] == "gestoria":
+        return u, {k: True for k in STAFF_PERMS}
+    if u["account_type"] == "empleado":
+        r = con.execute("SELECT g.*, s.perms AS staff_perms FROM pro_staff s JOIN users g ON g.id=s.pro_id WHERE s.user_id=?", (u["id"],)).fetchone()
+        if r:
+            try:
+                saved = json.loads(r["staff_perms"] or "{}")
+            except ValueError:
+                saved = {}
+            return r, {k: bool(saved.get(k)) for k in STAFF_PERMS}
+    return None, {}
+
+
+def ref_code(con, u):
+    """Código para recomendar Kobro (se crea la primera vez que se pide)."""
+    if u["ref_code"]:
+        return u["ref_code"]
+    while True:
+        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(6))
+        if not con.execute("SELECT 1 FROM users WHERE ref_code=?", (code,)).fetchone():
+            break
+    con.execute("UPDATE users SET ref_code=? WHERE id=?", (code, u["id"]))
+    return code
+
+
+def give_months(con, uid, days):
+    """Regalo de una recomendación: días del plan Básico (o se suman a la prueba que ya tenga)."""
+    pid = trial_plan(con)
+    u = con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+    if not pid or not u or u["account_type"] in ("gestoria", "empleado", "asesor", "authorized"):
+        return
+    start = max(date.today(), date.fromisoformat(u["trial_until"])) if u["trial_until"] else date.today()
+    con.execute("UPDATE users SET trial_plan_id=?, trial_until=? WHERE id=?", (pid, (start + timedelta(days=days)).isoformat(), uid))
 
 
 def pro_active(u):
     """Una gestoría puede trabajar durante la prueba o si el superadmin ha marcado que paga."""
     return bool(u["pro_paid"]) or (u["trial_until"] or "") >= date.today().isoformat()
+
+
+def pro_user_active(con, u):
+    """Para la pausa: una cuenta de gestoría o de empleado trabaja si su gestoría está activa."""
+    g, _ = pro_ctx(con, u)
+    return bool(g) and pro_active(g)
 
 
 def contact_email(con):
@@ -1106,6 +1196,19 @@ class PdfDoc:
 
     def __init__(self):
         self.pages = [[]]
+        self.images = []
+
+    def image(self, jpg, x, y, max_w, max_h):
+        """Pone una imagen JPEG (por ejemplo, el logo de la gestoría) ajustada a la caja indicada, abajo a la izquierda en (x, y)."""
+        size = jpeg_size(jpg)
+        if not size:
+            return 0
+        pw, ph, comps = size
+        k = min(max_w / pw, max_h / ph)
+        w, h = pw * k, ph * k
+        self.images.append((jpg, pw, ph, comps))
+        self.ops.append(b"q %.1f 0 0 %.1f %.1f %.1f cm /Im%d Do Q" % (w, h, x, y + (max_h - h) / 2, len(self.images) - 1))
+        return w
 
     @property
     def ops(self):
@@ -1142,10 +1245,17 @@ class PdfDoc:
                 b"<< /Type /Pages /Kids [" + b" ".join(b"%d 0 R" % (5 + 2 * i) for i in range(n)) + b"] /Count %d >>" % n,
                 b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
                 b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"]
+        first_img = 5 + 2 * n
+        xobj = b" /XObject << " + b" ".join(b"/Im%d %d 0 R" % (k, first_img + k) for k in range(len(self.images))) + b" >>" if self.images else b""
         for i, ops in enumerate(self.pages):
             content = b"\n".join(ops)
-            objs.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents %d 0 R >>" % (6 + 2 * i))
+            objs.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >>" + xobj +
+                        b" >> /Contents %d 0 R >>" % (6 + 2 * i))
             objs.append(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
+        for jpg, pw, ph, comps in self.images:
+            cs = {1: b"/DeviceGray", 4: b"/DeviceCMYK"}.get(comps, b"/DeviceRGB")
+            objs.append(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace " % (pw, ph) + cs +
+                        b" /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n" % len(jpg) + jpg + b"\nendstream")
         out, offs = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n"), []
         for i, o in enumerate(objs, 1):
             offs.append(len(out))
@@ -1155,6 +1265,37 @@ class PdfDoc:
         out += b"".join(b"%010d 00000 n \n" % o for o in offs)
         out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
         return bytes(out)
+
+
+def jpeg_size(jpg):
+    """(ancho, alto, componentes) de un JPEG, o None si no lo es."""
+    if not jpg.startswith(b"\xff\xd8"):
+        return None
+    i = 2
+    while i + 9 < len(jpg):
+        if jpg[i] != 0xFF:
+            return None
+        marker = jpg[i + 1]
+        seg = int.from_bytes(jpg[i + 2:i + 4], "big")
+        if marker in (0xC0, 0xC1, 0xC2):
+            return int.from_bytes(jpg[i + 7:i + 9], "big"), int.from_bytes(jpg[i + 5:i + 7], "big"), jpg[i + 9]
+        i += 2 + seg
+    return None
+
+
+def brand_of(con, owner_id):
+    """(nombre, logo JPEG o None) de la gestoría que lleva a este propietario, para los PDF."""
+    g = pro_of(con, owner_id)
+    if not g:
+        return None
+    jpg = None
+    if g["org_logo"]:
+        try:
+            with open(os.path.join(UPLOADS, g["org_logo"]), "rb") as f:
+                jpg = f.read()
+        except OSError:
+            jpg = None
+    return (g["org_name"] or g["name"], jpg)
 
 
 # ---------- facturas de alquiler ----------
@@ -1194,9 +1335,12 @@ def iban_fmt(iban):
     return " ".join(iban[i:i + 4] for i in range(0, len(iban), 4))
 
 
-def invoice_pdf(inv, owner, c, prop, days):
+def invoice_pdf(inv, owner, c, prop, days, brand=None):
     """PDF de la factura de alquiler."""
     d = PdfDoc()
+    if brand:
+        x = 60 + d.image(brand[1], 60, 40, 90, 30) + (10 if brand[1] else 0)
+        d.text(x, 51, "Gestionado por " + brand[0], 8, color=(0.35, 0.39, 0.46))
     d.text(60, 780, "FACTURA", 22, True)
     d.text(535, 786, "Nº " + invoice_ref(inv), 11, True, right=True)
     fecha = date.fromisoformat(inv["issue_date"])
@@ -1259,7 +1403,7 @@ def issue_invoice(con, c, ym, today=None):
            "base": base, "iva_pct": c["iva_pct"] or 0, "iva": iva, "irpf_pct": c["irpf_pct"] or 0, "irpf": irpf, "total": total}
     name = secrets.token_hex(16) + ".pdf"
     with open(os.path.join(UPLOADS, name), "wb") as f:
-        f.write(invoice_pdf(inv, owner, c, prop, days))
+        f.write(invoice_pdf(inv, owner, c, prop, days, brand_of(con, owner["id"])))
     iid = con.execute(
         "INSERT INTO rent_invoices(owner_id, contract_id, ym, series, year, number, issue_date, base, iva_pct, iva, irpf_pct, irpf, total, file, created_at) "
         "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -1358,7 +1502,7 @@ def scheduler():
 AZUL, VERDE, ROJO, GRIS, CLARO, TINTA = (0.165, 0.247, 0.616), (0.114, 0.42, 0.243), (0.68, 0.16, 0.13), (0.35, 0.39, 0.46), (0.91, 0.93, 0.96), (0.09, 0.12, 0.18)
 
 
-def annual_report(st, owner, year, utils, invs):
+def annual_report(st, owner, year, utils, invs, brand=None):
     """Genera el PDF del informe anual a partir del estado de la cartera (el mismo que ve la app)."""
     today = date.fromisoformat(st["today"])
     now = today.year * 12 + today.month - 1
@@ -1420,6 +1564,11 @@ def annual_report(st, owner, year, utils, invs):
     titular = owner["fiscal_name"] or owner["name"]
     d.text(40, 788, f"{titular} · generado el {today.day:02d}/{today.month:02d}/{today.year}"
            + (f" · datos hasta {MESES[today.month - 1]}" if year == today.year else ""), 10, color=(0.85, 0.89, 1))
+    if brand:  # la gestoría que lleva los alquileres: logo en un recuadro blanco y su nombre
+        if brand[1]:
+            d.rect(435, 780, 120, 52, (1, 1, 1))
+            d.image(brand[1], 441, 784, 108, 44)
+        d.text(555, 760, "Preparado por " + brand[0][:50], 8, right=True, color=GRIS)
     kpis = [("Alquiler previsto", eur_txt(t_prev), TINTA), ("Alquiler cobrado", eur_txt(t_cob), VERDE),
             ("Alquiler pendiente", eur_txt(vencido), ROJO if vencido else TINTA), ("Tasa de cobro", f"{tasa} %", TINTA),
             ("Suministros facturados", eur_txt(s_fact), TINTA), ("Suministros cobrados", eur_txt(s_cob), VERDE),
@@ -1730,6 +1879,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.taxes_zip()
             if path == "/api/report" and self.command == "GET":
                 return self.report_pdf()
+            if path == "/api/lote" and self.command == "GET":
+                return self.lote_zip()
+            if path == "/api/pro/logo" and self.command == "GET":
+                return self.pro_logo()
             if path.startswith("/api/"):
                 con = db()
                 try:
@@ -1811,8 +1964,8 @@ class Handler(BaseHTTPRequestHandler):
     def query(self):
         return {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
 
-    def cartera(self, con, user):
-        if is_gestoria(user) and not pro_active(user):
+    def cartera(self, con, user, asesor=False):
+        if is_gestoria(user) and not pro_user_active(con, user):
             raise ApiError(403, paused_msg(con), "paused")
         # Las descargas (enlaces normales) no pueden mandar cabeceras: la cartera va en la dirección.
         raw = (self.headers.get("X-Cartera") or self.query().get("cartera") or "").strip()
@@ -1820,6 +1973,19 @@ class Handler(BaseHTTPRequestHandler):
         row = None
         if owner_id != user["id"]:
             row = con.execute("SELECT role, perms, perms2 FROM members WHERE owner_id=? AND user_id=?", (owner_id, user["id"])).fetchone()
+            if row and row["role"] == "asesor":
+                # El asesor fiscal solo descarga el informe y las facturas (y nunca entra en los alquileres).
+                if not asesor:
+                    raise ApiError(403, "Como asesor fiscal solo puede descargar el informe anual y las facturas.")
+                lv = {"pagos": 2, "acuerdos": 0, "contactar": 0, "suministros": 1, "inmuebles": 0, "perms": {k: False for k in PERMS}}
+                return owner_id, "asesor", lv
+            if not row and user["account_type"] == "empleado":
+                g, sp = pro_ctx(con, user)
+                if g and con.execute("SELECT 1 FROM pro_clients WHERE pro_id=? AND owner_id=? AND ended_at IS NULL", (g["id"], owner_id)).fetchone():
+                    perms = {k: sp[k] for k in PERMS}
+                    lv = levels(perms)
+                    lv["perms"] = perms
+                    return owner_id, "helper", lv
         if not row and is_authorized(con, user):
             # Un autorizado no tiene alquileres propios: entra en los de quien le invitó.
             row = con.execute("SELECT owner_id, role, perms, perms2 FROM members WHERE user_id=? ORDER BY owner_id LIMIT 1",
@@ -1884,7 +2050,7 @@ class Handler(BaseHTTPRequestHandler):
             return None
 
         user = self.current_user(con)
-        if is_gestoria(user) and not pro_active(user) and not (r == "me" and seg[1:] == ["delete"]):
+        if is_gestoria(user) and not pro_user_active(con, user) and not (r == "me" and seg[1:] == ["delete"]):
             raise ApiError(403, paused_msg(con), "paused")
         if r == "pro":
             return self.pro_api(con, user, m, seg[1:], data)
@@ -2106,6 +2272,30 @@ class Handler(BaseHTTPRequestHandler):
                     pass
                 return None
 
+        if r == "asesor-invite":
+            if role != "owner" or is_authorized(con, user) or is_gestoria(user):
+                raise ApiError(403, "Solo el propietario puede invitar a su asesor.")
+            if m == "POST":
+                name = text(data, "name", 60, "Escriba el nombre de su asesor.")
+                email = text(data, "email", 120).lower()
+                if not re.fullmatch(EMAIL_RE, email):
+                    raise ApiError(400, "Escriba el correo de su asesor: le enviaremos el enlace para entrar.")
+                if email in (user["email"], user["phone"]):
+                    raise ApiError(400, "Ese correo es el suyo: escriba el de su asesor.")
+                if con.execute("SELECT 1 FROM members m JOIN users u ON u.id=m.user_id WHERE m.owner_id=? AND m.role='asesor' AND (u.email=? OR u.phone=?)",
+                               (owner_id, email, email)).fetchone():
+                    raise ApiError(409, "Esa persona ya es su asesor.")
+                con.execute("DELETE FROM invites WHERE owner_id=? AND email=?", (owner_id, email))
+                code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
+                con.execute("INSERT INTO invites(code, owner_id, name, role, created_at, email) VALUES(?,?,?,'asesor',?,?)",
+                            (code, owner_id, name, date.today().isoformat(), email))
+                return self.send_invite(con, code, owner_id, name, email)
+            if m == "DELETE" and len(seg) == 2:  # quitar el acceso (asesor o invitación pendiente)
+                con.execute("DELETE FROM invites WHERE owner_id=? AND role='asesor' AND code=?", (owner_id, seg[1]))
+                if seg[1].isdigit():
+                    con.execute("DELETE FROM members WHERE owner_id=? AND user_id=? AND role='asesor'", (owner_id, int(seg[1])))
+                return None
+
         if r == "plan-request":
             if role != "owner" or is_authorized(con, user):
                 raise ApiError(403, "Solo el propietario puede cambiar de plan.")
@@ -2208,6 +2398,7 @@ class Handler(BaseHTTPRequestHandler):
             con.execute("DELETE FROM sessions WHERE user_id=?", (o["id"],))
             con.execute("DELETE FROM users WHERE id=?", (o["id"],))
         pro = data.get("kind") == "gestoria"
+        asesor = data.get("kind") == "asesor"
         org = text(data, "org", 80)
         if pro and len(org) < 2:
             raise ApiError(400, "Escriba el nombre de la gestoría o del despacho.")
@@ -2219,8 +2410,16 @@ class Handler(BaseHTTPRequestHandler):
         if pro:  # 30 días con todo; el día 31 la cuenta se pausa hasta que el superadmin la active
             con.execute("UPDATE users SET account_type='gestoria', org_name=?, trial_plan_id=?, trial_until=? WHERE id=?",
                         (org, plan["id"], (date.today() + timedelta(days=TRIAL_DAYS)).isoformat(), cur.lastrowid))
+        elif asesor:  # gratis: solo consulta los informes de los clientes que le invitan
+            con.execute("UPDATE users SET account_type='asesor', org_name=? WHERE id=?", (org, cur.lastrowid))
         else:
             start_trial(con, cur.lastrowid)
+        ref = re.sub(r"[^A-Z0-9]", "", str(data.get("ref") or "").upper())[:8]
+        quien = con.execute("SELECT id FROM users WHERE ref_code=?", (ref,)).fetchone() if ref else None
+        if quien and quien["id"] != cur.lastrowid:  # recomendación: los dos se llevan 2 meses del plan Básico
+            con.execute("UPDATE users SET referred_by=? WHERE id=?", (quien["id"], cur.lastrowid))
+            give_months(con, cur.lastrowid, REF_DAYS)
+            give_months(con, quien["id"], REF_DAYS)
         invite = re.sub(r"[^A-Z0-9]", "", str(data.get("invite") or "").upper())[:12]
         con.execute("INSERT INTO activations(user_id, token_hash, expires_at, invite) VALUES(?,?,?,?)",
                     (cur.lastrowid, hashlib.sha256(token.encode()).hexdigest(), int(time.time()) + ACTIVATION_SECONDS, invite))
@@ -2460,7 +2659,7 @@ class Handler(BaseHTTPRequestHandler):
                 "WHERE p.owner_id=? AND p.archived=0 ORDER BY u.id DESC LIMIT 400", (owner_id,))]
         carteras = ([] if is_authorized(con, user) or is_gestoria(user) else [{"ownerId": user["id"], "name": user["name"], "role": "owner"}]) + [
             {"ownerId": c["owner_id"], "name": c["name"], "role": "helper"} for c in con.execute(
-                "SELECT m.owner_id, u.name FROM members m JOIN users u ON u.id=m.owner_id WHERE m.user_id=?",
+                "SELECT m.owner_id, u.name FROM members m JOIN users u ON u.id=m.owner_id WHERE m.user_id=? AND m.role<>'asesor'",
                 (user["id"],))]
         out = {"user": user_json(user), "today": today,
                "cartera": {"ownerId": owner_id, "ownerName": owner["name"], "role": role,
@@ -2469,6 +2668,9 @@ class Handler(BaseHTTPRequestHandler):
                "carteras": carteras, "plan": owner_plan(con, owner_id), "properties": props,
                "plans": [plan_json(p) for p in con.execute("SELECT * FROM plans WHERE kind='owner' ORDER BY sort, id")],
                "pro": self.pro_info(con, user) if is_gestoria(user) else None,
+               "asesor": self.asesor_info(con, user) if is_asesor(user) else None,
+               "brand": (lambda g: (g["org_name"] or g["name"]) if g else None)(pro_of(con, owner_id)),
+               "ref": {"code": ref_code(con, user), "count": con.execute("SELECT COUNT(*) FROM users WHERE referred_by=?", (user["id"],)).fetchone()[0]},
                "readOnly": role == "owner" and bool((lambda l: l and l["access"] == "ver")(pro_link(con, owner_id))),
                "managedBy": (lambda g: (g["org_name"] or g["name"]) if g else None)(pro_of(con, owner_id)) if role == "owner" else None,
                "planRequest": (lambda r: {"planId": r["plan_id"], "date": r["created_at"]} if r else None)(
@@ -2481,10 +2683,15 @@ class Handler(BaseHTTPRequestHandler):
             out["helpers"] = [{"userId": h["user_id"], "name": h["name"], "email": h["email"], "perms": member_perms(h)}
                               for h in con.execute(
                                   "SELECT m.user_id, m.role, m.perms, m.perms2, u.name, u.email FROM members m JOIN users u ON u.id=m.user_id "
-                                  "WHERE m.owner_id=?", (owner_id,))]
+                                  "WHERE m.owner_id=? AND m.role<>'asesor'", (owner_id,))]
             out["invites"] = [{"code": i["code"], "name": i["name"], "email": i["email"], "perms": member_perms(i),
                                "expired": bool(i["expires_at"] and i["expires_at"] < time.time())}
-                              for i in con.execute("SELECT * FROM invites WHERE owner_id=? ORDER BY created_at", (owner_id,))]
+                              for i in con.execute("SELECT * FROM invites WHERE owner_id=? AND role<>'asesor' ORDER BY created_at", (owner_id,))]
+            out["asesores"] = [{"userId": a["user_id"], "name": a["name"], "email": a["email"]} for a in con.execute(
+                "SELECT m.user_id, u.name, u.email FROM members m JOIN users u ON u.id=m.user_id WHERE m.owner_id=? AND m.role='asesor'", (owner_id,))]
+            out["asesorInvites"] = [{"code": i["code"], "name": i["name"], "email": i["email"],
+                                     "expired": bool(i["expires_at"] and i["expires_at"] < time.time())}
+                                    for i in con.execute("SELECT * FROM invites WHERE owner_id=? AND role='asesor' ORDER BY created_at", (owner_id,))]
         return out
 
     @staticmethod
@@ -2839,20 +3046,27 @@ class Handler(BaseHTTPRequestHandler):
         con = db()
         try:
             user = self.current_user(con)
-            owner_id, role, lv = self.cartera(con, user)
+            owner_id, role, lv = self.cartera(con, user, asesor=True)
             t = self.taxes_data(con, owner_id, lv, self.query())
             con.commit()
         finally:
             con.close()
         nombre = f"Impuestos {t['year']}" + (f" {t['q']}T" if t["q"] else "")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            self.taxes_into(z, t, nombre)
+        data = buf.getvalue()
+        self.send_bytes(200, data, "application/zip", [("Cache-Control", "no-store"),
+                        ("Content-Disposition", f'attachment; filename="{nombre.replace(" ", "_")}.zip"')])
 
+    def taxes_into(self, z, t, nombre):
+        """Mete en el ZIP las facturas del periodo (alquiler y suministros) con un resumen CSV de cada grupo, dentro de la carpeta «nombre»."""
         def limpio(x):
             return re.sub(r'[\\/:*?"<>|]+', "-", str(x)).strip()[:80] or "sin-nombre"
 
         def num(c):
             return f"{c / 100:.2f}".replace(".", ",")
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        if True:
             filas = ["Número;Fecha;Inmueble;Inquilino;NIF inquilino;Mes facturado;Base;IVA %;IVA;Retención %;Retención;Total;Archivo"]
             for i in t["sales"]:
                 ref, arch = invoice_ref(i), f"Alquiler (ventas)/{invoice_ref(i)} {limpio(i['tenant'])}.pdf"
@@ -2873,23 +3087,100 @@ class Handler(BaseHTTPRequestHandler):
                 self._zip_file(z, f"{nombre}/{arch}", u["file"])
             filas.append(";".join(["TOTAL", "", "", "", num(sum(u["amount"] for u in t["supplies"])), "", "", ""]))
             z.writestr(f"{nombre}/Suministros.csv", "\ufeff" + "\r\n".join(filas))
-        data = buf.getvalue()
-        self.send_bytes(200, data, "application/zip", [("Cache-Control", "no-store"),
-                        ("Content-Disposition", f'attachment; filename="{nombre.replace(" ", "_")}.zip"')])
+
+    def lote_zip(self):
+        """Gestorías y asesores: un ZIP con el informe anual y las facturas del periodo de todos sus clientes, una carpeta por cliente."""
+        con = db()
+        try:
+            user = self.current_user(con)
+            q = self.query()
+            try:
+                year = int(q.get("year") or date.today().year)
+                tri = int(q.get("q") or 0)
+            except ValueError:
+                raise ApiError(400, "Periodo no válido.")
+            que = q.get("que") if q.get("que") in ("informes", "impuestos") else "todo"
+            if is_gestoria(user):
+                if not pro_user_active(con, user):
+                    raise ApiError(403, paused_msg(con), "paused")
+                g, sp = pro_ctx(con, user)
+                if not (sp.get("cobros") or user["account_type"] == "gestoria"):
+                    raise ApiError(403, "No tiene permiso para descargar los informes de los clientes.")
+                clientes = con.execute("SELECT u.id, u.name FROM pro_clients c JOIN users u ON u.id=c.owner_id "
+                                       "WHERE c.pro_id=? AND c.ended_at IS NULL ORDER BY u.name", (g["id"],)).fetchall()
+            elif is_asesor(user):
+                clientes = con.execute("SELECT u.id, u.name FROM members m JOIN users u ON u.id=m.owner_id "
+                                       "WHERE m.user_id=? AND m.role='asesor' ORDER BY u.name", (user["id"],)).fetchall()
+            else:
+                raise ApiError(403, "Solo para gestorías y asesores.")
+            full = {k: True for k in PERMS}
+            lv = dict(levels(full), perms=full)
+            buf, avisos = io.BytesIO(), []
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                usados = set()
+                for c in clientes:
+                    carpeta = re.sub(r'[\\/:*?"<>|]+', "-", c["name"]).strip()[:60] or "cliente"
+                    while carpeta in usados:
+                        carpeta += " (2)"
+                    usados.add(carpeta)
+                    try:
+                        if que in ("informes", "todo"):
+                            z.writestr(f"{carpeta}/Informe {year}.pdf", self.report_bytes(con, user, c["id"], "helper", lv, year))
+                        if que in ("impuestos", "todo"):
+                            t = self.taxes_data(con, c["id"], lv, {"year": str(year), "q": str(tri)})
+                            self.taxes_into(z, t, f"{carpeta}/Impuestos {year}" + (f" {tri}T" if tri else ""))
+                    except ApiError as e:
+                        avisos.append(f"{c['name']}: {e.msg}")
+                z.writestr("LEAME.txt", "\ufeff" + (f"Kobro · {len(clientes)} clientes · {year}" + (f" · {tri}º trimestre" if tri else "") + "\r\n\r\n" +
+                                                      ("No se ha podido incluir:\r\n" + "\r\n".join(avisos) if avisos else "Están todos los clientes.")))
+            con.commit()
+        finally:
+            con.close()
+        nombre = f"Clientes_{year}" + (f"_{tri}T" if tri else "")
+        self.send_bytes(200, buf.getvalue(), "application/zip", [("Cache-Control", "no-store"),
+                        ("Content-Disposition", f'attachment; filename="{nombre}.zip"')])
+
+    def pro_logo(self):
+        con = db()
+        try:
+            user = self.current_user(con)
+            g, _ = pro_ctx(con, user)
+            name = g["org_logo"] if g else ""
+        finally:
+            con.close()
+        full = os.path.join(UPLOADS, name) if name else ""
+        if not full or not os.path.isfile(full):
+            raise ApiError(404, "No hay logo.")
+        with open(full, "rb") as f:
+            self.send_bytes(200, f.read(), "image/jpeg", [("Cache-Control", "no-store")])
+
+    def asesor_info(self, con, user):
+        return {"clients": [{"ownerId": r["id"], "name": r["name"], "impuestos": owner_plan(con, r["id"])["features"]["impuestos"]}
+                            for r in con.execute("SELECT u.id, u.name FROM members m JOIN users u ON u.id=m.owner_id "
+                                                 "WHERE m.user_id=? AND m.role='asesor' ORDER BY u.name", (user["id"],))]}
 
     def report_pdf(self):
         """Informe anual en PDF: cobros de alquiler y de suministros, deuda, ocupación y facturas, con gráficos."""
         con = db()
         try:
             user = self.current_user(con)
-            owner_id, role, lv = self.cartera(con, user)
+            owner_id, role, lv = self.cartera(con, user, asesor=True)
             if lv["pagos"] < 1:
                 raise ApiError(403, "No tiene permiso para ver este informe.")
-            need_feature(con, owner_id, "impuestos")
             try:
                 year = int(self.query().get("year") or date.today().year)
             except ValueError:
                 raise ApiError(400, "Año no válido.")
+            pdf = self.report_bytes(con, user, owner_id, role, lv, year)
+            con.commit()
+        finally:
+            con.close()
+        self.send_bytes(200, pdf, "application/pdf", [("Cache-Control", "no-store"),
+                        ("Content-Disposition", f'attachment; filename="Informe_{year}.pdf"')])
+
+    def report_bytes(self, con, user, owner_id, role, lv, year):
+        need_feature(con, owner_id, "impuestos")
+        if True:
             st = self.state(con, user, owner_id, role, lv)
             owner = con.execute("SELECT * FROM users WHERE id=?", (owner_id,)).fetchone()
             utils = [dict(r) for r in con.execute(
@@ -2897,12 +3188,7 @@ class Handler(BaseHTTPRequestHandler):
                 "WHERE p.owner_id=? AND p.archived=0 AND substr(u.bill_date,1,4)=?", (owner_id, str(year)))] if lv["suministros"] >= 1 else []
             invs = con.execute("SELECT COUNT(*), COALESCE(SUM(base),0), COALESCE(SUM(iva),0), COALESCE(SUM(irpf),0), COALESCE(SUM(total),0) "
                                "FROM rent_invoices WHERE owner_id=? AND year=?", (owner_id, year)).fetchone()
-            con.commit()
-        finally:
-            con.close()
-        pdf = annual_report(st, owner, year, utils, tuple(invs))
-        self.send_bytes(200, pdf, "application/pdf", [("Cache-Control", "no-store"),
-                        ("Content-Disposition", f'attachment; filename="Informe_{year}.pdf"')])
+        return annual_report(st, owner, year, utils, tuple(invs), brand_of(con, owner_id))
 
     @staticmethod
     def _zip_file(z, arcname, file):
@@ -2976,8 +3262,8 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(409, "Esa persona ya le está ayudando. Puede cambiar sus permisos en la lista.")
         con.execute("DELETE FROM invites WHERE owner_id=? AND email=?", (owner_id, email))
         plan = owner_plan(con, owner_id)
-        used = (con.execute("SELECT COUNT(*) FROM members WHERE owner_id=?", (owner_id,)).fetchone()[0]
-                + con.execute("SELECT COUNT(*) FROM invites WHERE owner_id=?", (owner_id,)).fetchone()[0])
+        used = (con.execute("SELECT COUNT(*) FROM members WHERE owner_id=? AND role<>'asesor'", (owner_id,)).fetchone()[0]
+                + con.execute("SELECT COUNT(*) FROM invites WHERE owner_id=? AND role<>'asesor'", (owner_id,)).fetchone()[0])
         if plan["maxHelpers"] is not None and used >= plan["maxHelpers"]:
             n = plan["maxHelpers"]
             msg = (f"El plan {plan['name']} no incluye personas que le ayuden." if n == 0 else
@@ -2999,7 +3285,8 @@ class Handler(BaseHTTPRequestHandler):
         token = secrets.token_urlsafe(32)
         exists = con.execute("SELECT 1 FROM users WHERE email=? OR phone=?", (email, email)).fetchone()
         link = f"{self.base_url()}/app?invitacion={token}"
-        subject, body = render(con, "invitacion_existente" if exists else "invitacion_nueva",
+        role = (con.execute("SELECT role FROM invites WHERE code=?", (code,)).fetchone() or {"role": ""})["role"]
+        subject, body = render(con, "invitacion_asesor" if role == "asesor" else "invitacion_existente" if exists else "invitacion_nueva",
                                {"nombre": name.split()[0], "propietario": owner["name"], "enlace": link})
         send_mail(cfg, email, subject, body)
         con.execute("UPDATE invites SET token_hash=?, expires_at=? WHERE code=?",
@@ -3042,8 +3329,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(409, "Ya hay una cuenta con ese móvil. Déjelo vacío o escriba otro.")
             plan = con.execute("SELECT id FROM plans ORDER BY sort, id LIMIT 1").fetchone()
             uid = con.execute("INSERT INTO users(name, phone, email, pass_hash, plan_id, created_at, activated_at, account_type) "
-                              "VALUES(?,?,?,?,?,?,?,'authorized')",
-                              (name, phone or inv["email"], inv["email"], hash_pin(pin), plan["id"], today, today)).lastrowid
+                              "VALUES(?,?,?,?,?,?,?,?)",
+                              (name, phone or inv["email"], inv["email"], hash_pin(pin), plan["id"], today, today,
+                               "asesor" if inv["role"] == "asesor" else "authorized")).lastrowid
         if uid != inv["owner_id"]:
             con.execute("INSERT OR REPLACE INTO members(owner_id, user_id, role, perms, perms2) VALUES(?,?,?,?,?)",
                         (inv["owner_id"], uid, inv["role"], inv["perms"], inv["perms2"]))
@@ -3078,11 +3366,14 @@ class Handler(BaseHTTPRequestHandler):
                 "mustSetPin": bool(u["must_set_pin"]),
                 "trialUntil": u["trial_until"] if u["trial_until"] and u["trial_until"] >= date.today().isoformat() else None,
                 "planRequest": u["req_plan"], "planRequestDate": u["req_date"],
-                "orgName": u["org_name"], "proPaid": bool(u["pro_paid"]), "proActive": pro_active(u) if is_gestoria(u) else None,
+                "orgName": u["org_name"], "proPaid": bool(u["pro_paid"]), "proActive": pro_active(u) if u["account_type"] == "gestoria" else None,
+                "referredBy": u["ref_by_name"], "referrals": u["n_refs"],
                 "proClients": u["pro_clients"], "managedBy": u["managed_by"],
             } for u in con.execute(
                 "SELECT u.*, (SELECT COUNT(*) FROM properties p WHERE p.owner_id=u.id AND p.archived=0) AS props, "
                 "(SELECT plan_id FROM plan_requests r WHERE r.user_id=u.id) AS req_plan, "
+                "(SELECT name FROM users x WHERE x.id=u.referred_by) AS ref_by_name, "
+                "(SELECT COUNT(*) FROM users x WHERE x.referred_by=u.id) AS n_refs, "
                 "(SELECT COUNT(*) FROM pro_clients c WHERE c.pro_id=u.id AND c.ended_at IS NULL) AS pro_clients, "
                 "(SELECT g.org_name FROM pro_clients c JOIN users g ON g.id=c.pro_id WHERE c.owner_id=u.id AND c.ended_at IS NULL) AS managed_by, "
                 "(SELECT created_at FROM plan_requests r WHERE r.user_id=u.id) AS req_date, "
@@ -3326,11 +3617,86 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- gestorías ----------
     def pro_info(self, con, user):
-        plan = con.execute("SELECT * FROM plans WHERE id=?", (user["plan_id"],)).fetchone()
-        return {"org": user["org_name"] or user["name"], "plan": plan_json(plan), "paid": bool(user["pro_paid"]),
-                "trialUntil": None if user["pro_paid"] else user["trial_until"], "contact": contact_email(con),
-                "used": pro_usage(con, user["id"]),
-                "clients": con.execute("SELECT COUNT(*) FROM pro_clients WHERE pro_id=? AND ended_at IS NULL", (user["id"],)).fetchone()[0]}
+        g, perms = pro_ctx(con, user)
+        if not g:
+            return None
+        plan = con.execute("SELECT * FROM plans WHERE id=?", (g["plan_id"],)).fetchone()
+        return {"org": g["org_name"] or g["name"], "plan": plan_json(plan), "paid": bool(g["pro_paid"]),
+                "trialUntil": None if g["pro_paid"] else g["trial_until"], "contact": contact_email(con),
+                "used": pro_usage(con, g["id"]), "boss": user["account_type"] == "gestoria", "perms": perms, "logo": bool(g["org_logo"]),
+                "clients": con.execute("SELECT COUNT(*) FROM pro_clients WHERE pro_id=? AND ended_at IS NULL", (g["id"],)).fetchone()[0],
+                "staff": [{"userId": r["user_id"], "name": r["name"], "email": r["email"], "pending": bool(r["must_set_pin"]),
+                           "perms": (lambda d: {k: bool(d.get(k)) for k in STAFF_PERMS})(json.loads(r["perms"] or "{}"))}
+                          for r in con.execute("SELECT s.user_id, s.perms, u.name, u.email, u.must_set_pin FROM pro_staff s JOIN users u ON u.id=s.user_id "
+                                               "WHERE s.pro_id=? ORDER BY u.name", (g["id"],))] if user["account_type"] == "gestoria" else []}
+
+    def pro_team(self, con, g, m, seg, data):
+        """Equipo (empleados con permisos) y logo de la gestoría."""
+        if seg == ["brand"] and m == "POST":
+            raw = str(data.get("logo") or "")
+            old = g["org_logo"]
+            if not raw:
+                con.execute("UPDATE users SET org_logo='' WHERE id=?", (g["id"],))
+            else:
+                if not raw.startswith("data:image/jpeg;base64,"):
+                    raise ApiError(400, "Elija una imagen del logo (foto o archivo).")
+                try:
+                    jpg = base64.b64decode(raw.split(",", 1)[1], validate=True)
+                except ValueError:
+                    raise ApiError(400, "No se ha podido leer la imagen.")
+                if not jpg.startswith(b"\xff\xd8") or len(jpg) > 600_000 or not jpeg_size(jpg):
+                    raise ApiError(400, "La imagen no vale. Pruebe con otra más pequeña.")
+                name = f"logo-{g['id']}-{secrets.token_hex(6)}.jpg"
+                os.makedirs(UPLOADS, exist_ok=True)
+                with open(os.path.join(UPLOADS, name), "wb") as f:
+                    f.write(jpg)
+                con.execute("UPDATE users SET org_logo=? WHERE id=?", (name, g["id"]))
+            if old:
+                try:
+                    os.remove(os.path.join(UPLOADS, old))
+                except OSError:
+                    pass
+            return None
+        if seg == ["staff"] and m == "POST":
+            name = text(data, "name", 60, "Escriba el nombre de la persona.")
+            email = text(data, "email", 120).lower()
+            if not re.fullmatch(EMAIL_RE, email):
+                raise ApiError(400, "Escriba el correo de la persona: le enviaremos un enlace para crear su contraseña.")
+            if con.execute("SELECT 1 FROM users WHERE email=? OR phone=?", (email, email)).fetchone():
+                raise ApiError(409, "Ya hay una cuenta con ese correo. Para el equipo hace falta un correo que no se use en Kobro.")
+            plan = con.execute("SELECT * FROM plans WHERE id=?", (g["plan_id"],)).fetchone()
+            n = con.execute("SELECT COUNT(*) FROM pro_staff WHERE pro_id=?", (g["id"],)).fetchone()[0]
+            if plan["max_helpers"] is not None and n >= plan["max_helpers"]:
+                c = contact_email(con)
+                raise ApiError(403, f"Su plan permite {plan['max_helpers']} personas en el equipo. Para ampliarlo, escriba a {c}." if c else
+                               f"Su plan permite {plan['max_helpers']} personas en el equipo.")
+            cfg = smtp_config(con)
+            if not smtp_ready(cfg):
+                raise ApiError(503, "Ahora mismo no se pueden enviar correos. Hable con el administrador de la app.")
+            perms = {k: bool((data.get("perms") or {}).get(k)) for k in STAFF_PERMS}
+            today = date.today().isoformat()
+            uid = con.execute("INSERT INTO users(name, phone, email, pass_hash, plan_id, created_at, account_type, must_set_pin) "
+                              "VALUES(?,?,?,?,?,?,'empleado',1)", (name, email, email, hash_pin(secrets.token_urlsafe(24)), g["plan_id"], today)).lastrowid
+            con.execute("INSERT INTO pro_staff(pro_id, user_id, perms, created_at) VALUES(?,?,?,?)", (g["id"], uid, json.dumps(perms), today))
+            token = secrets.token_urlsafe(32)
+            subject, body = render(con, "alta_empleado", {"nombre": name.split()[0], "gestoria": g["org_name"] or g["name"],
+                                                          "enlace": f"{self.base_url()}/app?activar={token}"})
+            send_mail(cfg, email, subject, body)
+            con.execute("INSERT OR REPLACE INTO activations(user_id, token_hash, expires_at, invite) VALUES(?,?,?,'')",
+                        (uid, hashlib.sha256(token.encode()).hexdigest(), int(time.time()) + INVITE_SECONDS))
+            return {"id": uid}
+        if len(seg) == 2 and seg[0] == "staff":
+            uid = self.int_seg(seg, 1)
+            if not con.execute("SELECT 1 FROM pro_staff WHERE pro_id=? AND user_id=?", (g["id"], uid)).fetchone():
+                raise ApiError(404, "Esa persona ya no está en su equipo.")
+            if m == "PUT":
+                perms = {k: bool((data.get("perms") or {}).get(k)) for k in STAFF_PERMS}
+                con.execute("UPDATE pro_staff SET perms=? WHERE user_id=?", (json.dumps(perms), uid))
+                return None
+            if m == "DELETE":  # la cuenta del empleado se borra: no tiene datos propios
+                self.purge_user(con, uid)
+                return None
+        raise ApiError(404, "No encontrado.")
 
     def pro_client(self, con, user, owner_id):
         link = con.execute("SELECT * FROM pro_clients WHERE pro_id=? AND owner_id=? AND ended_at IS NULL", (user["id"], owner_id)).fetchone()
@@ -3361,6 +3727,17 @@ class Handler(BaseHTTPRequestHandler):
     def pro_api(self, con, user, m, seg, data):
         if not is_gestoria(user):
             raise ApiError(403, "Solo para cuentas de gestoría.")
+        g, sp = pro_ctx(con, user)
+        if not g:
+            raise ApiError(403, "Su gestoría ya no le ha dado acceso.")
+        boss = user["account_type"] == "gestoria"
+        if seg[:1] == ["staff"] or seg[:1] == ["brand"]:
+            if not boss:
+                raise ApiError(403, "Solo la gestoría puede cambiar esto.")
+            return self.pro_team(con, g, m, seg, data)
+        if seg[:1] == ["clients"] and not (m == "GET" and seg == ["clients"]) and not sp["clientes"]:
+            raise ApiError(403, "No tiene permiso para dar de alta ni gestionar clientes. Pídaselo a su gestoría.")
+        user = g  # a partir de aquí se trabaja en nombre de la gestoría
         access_ok = ("none", "ver", "anotar")
         if seg == ["clients"] and m == "GET":
             full = {k: True for k in PERMS}
@@ -3465,6 +3842,10 @@ class Handler(BaseHTTPRequestHandler):
         con.execute("DELETE FROM plan_requests WHERE user_id=?", (uid,))
         for t in ("push_subs", "push_sent", "notices"):
             con.execute(f"DELETE FROM {t} WHERE user_id=?", (uid,))
+        for r in con.execute("SELECT user_id FROM pro_staff WHERE pro_id=?", (uid,)).fetchall():  # el equipo de una gestoría que se borra
+            con.execute("DELETE FROM sessions WHERE user_id=?", (r["user_id"],))
+            con.execute("UPDATE users SET blocked=1 WHERE id=?", (r["user_id"],))
+        con.execute("DELETE FROM pro_staff WHERE pro_id=? OR user_id=?", (uid, uid))
         con.execute("DELETE FROM pro_clients WHERE pro_id=? OR owner_id=?", (uid, uid))
         con.execute("DELETE FROM users WHERE id=?", (uid,))
         con.commit()

@@ -40,11 +40,15 @@
           (u.proPaid ? '<span class="pill ok">Activa (paga)</span> <button class="btn plain" data-pro="' + u.id + '" data-v="0">Quitar pago</button>'
             : (u.proActive ? '<span class="pill warn">Prueba hasta ' + fecha(u.trialUntil) + '</span>' : '<span class="pill bad">En pausa</span>') +
               ' <button class="btn" data-pro="' + u.id + '" data-v="1">Marcar como pagada</button> <button class="btn plain" data-prueba="' + u.id + '">+15 días de prueba</button>')
+        : u.accountType === 'empleado' ? '<br><span class="pill deal">Empleado de ' + esc(u.orgName || 'una gestoría') + '</span>'
+        : u.accountType === 'asesor' ? '<br><span class="pill deal">Asesor fiscal' + (u.orgName ? ' · ' + esc(u.orgName) : '') + ' (gratis)</span>'
         : u.managedBy ? '<br><span class="pill none">Cliente de ' + esc(u.managedBy) + '</span>'
         : u.authorized
         ? '<br><span class="pill none">Autorizado' + (u.helps.length ? ' de ' + esc(u.helps.join(', ')) : '') + '</span> <button class="btn plain" data-tipo="' + u.id + '" data-v="owner">Pasar a propietario</button>'
         : (u.helps.length ? '<br><span class="muted">Propietario · también ayuda a ' + esc(u.helps.join(', ')) + '</span>' +
           (u.properties === 0 ? ' <button class="btn plain" data-tipo="' + u.id + '" data-v="authorized">Pasar a autorizado</button>' : '') : '');
+      tipo += (u.referredBy ? '<br><span class="pill none">Recomendado por ' + esc(u.referredBy) + '</span>' : '') +
+        (u.referrals ? ' <span class="pill ok">' + u.referrals + (u.referrals === 1 ? ' recomendación' : ' recomendaciones') + '</span>' : '');
       return '<tr><td><b>' + esc(u.name) + '</b>' + (u.isAdmin ? ' <span class="pill ok">Admin</span>' : '') + tipo + '</td>' +
         '<td class="num">' + (u.phone.indexOf('@') < 0 ? esc(u.phone) : '—') + '</td><td>' + esc(u.email || '—') +
         (u.activated ? '' : '<br><span class="pill warn">' + (u.mustSetPin ? 'Sin contraseña todavía' : 'Sin activar') + '</span>' +

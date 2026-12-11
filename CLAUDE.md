@@ -33,5 +33,5 @@ El diseño, la usabilidad y la facilidad de uso son **clave**. En cada cambio:
 
 - Dominio propio de Kobro (hoy `alquileres.klyp.es`).
 - Pago con Stripe (web) y con Google Play (app de Android).
-- Gestorías fases 2–4: empleados, marca de la gestoría en PDF, descargas en lote, asesores fiscales gratis, pago automático.
+- Pago automático del plan Profesional (necesita Stripe).
 - Envío automático por WhatsApp (API de Meta) y Verifactu: aplazados por decisión del usuario.

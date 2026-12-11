@@ -338,3 +338,9 @@ details.detalle h2{margin-top:.6rem}
 .plantilla-d > summary{display:flex;justify-content:space-between;align-items:center;gap:.8rem;cursor:pointer;list-style:none;min-height:2.6rem}
 .plantilla-d > summary::-webkit-details-marker{display:none}
 .plantilla-d[open] > summary{margin-bottom:.8rem;padding-bottom:.6rem;border-bottom:1px solid var(--line)}
+
+/* Registro: ¿quién es usted? · logo de la gestoría · enlace para recomendar */
+fieldset.tipos{gap:.2rem}
+.logo-prev{align-items:center;justify-content:center;min-height:7rem}
+.logo-prev img{max-width:100%;max-height:9rem;border-radius:8px}
+.link-copia{background:var(--surface);border:1px dashed var(--line);border-radius:12px;padding:.6rem .8rem;font-weight:700;overflow-wrap:anywhere;user-select:all}

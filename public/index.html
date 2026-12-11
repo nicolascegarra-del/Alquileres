@@ -215,5 +215,13 @@
   }).catch(function () { document.getElementById('planes').innerHTML = '<p class="muted">No se han podido cargar los planes.</p>'; });
 })();
 </script>
+<script>
+(function () {
+  try {
+    var r = new URLSearchParams(location.search).get('ref');
+    if (r && /^[A-Za-z0-9]{4,16}$/.test(r)) localStorage.setItem('kobro_ref', r);
+  } catch (e) {}
+})();
+</script>
 </body>
 </html>

@@ -33,7 +33,8 @@
   var params = new URLSearchParams(location.search);
   var S = {
     data: null, tab: 'inicio', screen: null, cartera: null, periodo: 'mes', forma: 'banco', cobroFecha: 'hoy',
-    auth: params.has('clave') ? 'clave' : params.has('olvido') ? 'olvido' : (params.has('registro') ? 'registro' : 'login'), support: '', claveTok: params.get('clave') || '', regPro: params.get('registro') === 'gestoria',
+    auth: params.has('clave') ? 'clave' : params.has('olvido') ? 'olvido' : (params.has('registro') ? 'registro' : 'login'), support: '', claveTok: params.get('clave') || '', regTipo: ['gestoria', 'asesor'].indexOf(params.get('registro')) >= 0 ? params.get('registro') : 'owner',
+    ref: (function () { var r = params.get('ref'); try { if (r) localStorage.setItem('kobro_ref', r); else r = localStorage.getItem('kobro_ref'); } catch (e) { /* sin almacenamiento */ } return r || ''; })(),
     proClients: null, paused: '',
     invToken: params.get('invitacion') || '', invInfo: null, crear: null, err: '', confirm: null, busy: false,
     activar: params.get('activar') || '', pendiente: '', inactivo: '',
@@ -136,7 +137,8 @@
     var t = (S.data.templates || {})[id] || {}, f = function (x) {
       return String(x || '').replace(/\{(\w+)\}/g, function (m, k) { return Object.prototype.hasOwnProperty.call(vals, k) ? vals[k] : m; });
     };
-    return { subject: f(t.subject), body: f(t.body) };
+    var firma = esGestoria() && S.data.brand ? '\n\n' + S.data.brand : '';  // quien escribe es la gestoría: firma con su nombre
+    return { subject: f(t.subject), body: f(t.body) + firma };
   }
   function varsInq(p, c) {
     return { nombre: c.tenant.split(' ')[0], inquilino: c.tenant, direccion: p.address, inmueble: nom(p), propietario: S.data.cartera.ownerName };
@@ -145,7 +147,9 @@
   function base() { return (S.data && S.data.publicUrl) || location.origin; }
   /* ---------- gestorías ---------- */
   function esGestoria() { return !!(S.data && S.data.pro); }
-  function enMisClientes() { return esGestoria() && String(S.data.cartera.ownerId) === String(S.data.user.id); }
+  function esAsesor() { return !!(S.data && S.data.asesor); }
+  function enMisClientes() { return (esGestoria() || esAsesor()) && String(S.data.cartera.ownerId) === String(S.data.user.id); }
+  function permPro(k) { return !!(S.data.pro && (S.data.pro.boss || S.data.pro.perms[k])); }
   var ACCESOS = { none: 'No entra en la app', ver: 'Puede ver sus alquileres', anotar: 'Puede ver y anotar' };
   function pausa(msg) {
     S.paused = msg; tabsBar.hidden = true; appEl.classList.add('no-tabs');
@@ -171,7 +175,7 @@
     if (!cs) cargarClientes();
     var h = '<header class="stack"><h1>Mis clientes</h1><p class="muted">' + esc(pr.org) + ' · plan ' + esc(pr.plan.name) + ' · ' + pr.used +
       (pr.plan.maxProperties == null ? '' : ' de ' + pr.plan.maxProperties) + ' inmuebles</p></header>' + avisoPro() +
-      '<button class="btn primary" data-act="ir" data-screen="nuevo-cliente">+ Añadir un cliente</button>';
+      (permPro('clientes') ? '<button class="btn primary" data-act="ir" data-screen="nuevo-cliente">+ Añadir un cliente</button>' : '');
     if (!cs) return h + '<p class="muted">Cargando sus clientes…</p>';
     if (!cs.length) return h + '<section class="card"><h2>Todavía no tiene clientes</h2><p>Añada a cada propietario que lleva. Después, entre en él y dé de alta sus inmuebles e inquilinos, igual que lo haría el propio propietario.</p></section>';
     var tot = cs.reduce(function (a, c) { return a + c.debt; }, 0), deudores = cs.filter(function (c) { return c.debt > 0.004; }).length;
@@ -186,9 +190,126 @@
       return '<div class="cli"><button class="row" data-act="ver-cliente" data-id="' + c.id + '"><span class="dot ' + (mal ? 'bad' : 'ok') + '">' + (mal ? ICON.bad : ICON.ok) + '</span>' +
         '<span><span class="t">' + esc(c.name) + '</span><br><span class="s">' + c.properties + (c.properties === 1 ? ' inmueble' : ' inmuebles') + ' · ' + ACCESOS[c.access] +
         (c.pending ? ' (falta que cree su clave)' : '') + '</span></span><span class="amt' + (mal ? ' red' : '') + '">' + (mal ? 'Debe ' + eur(c.debt) : 'Al día') + '</span></button>' +
-        '<button class="btn mini plain" data-act="gestionar-cliente" data-id="' + c.id + '">Gestionar</button></div>';
-    }).join('') + '</div>';
+        (permPro('clientes') ? '<button class="btn mini plain" data-act="gestionar-cliente" data-id="' + c.id + '">Gestionar</button>' : '') + '</div>';
+    }).join('') + '</div>' + (permPro('cobros') ? bloqueLote() : '');
   }
+  /* Descargar de una vez el informe anual y las facturas de todos los clientes (gestorías y asesores). */
+  function bloqueLote() {
+    var y = hoy().y, ys = [y, y - 1];
+    return '<section class="card"><h2>Descargar todo de una vez</h2><p class="muted">Un ZIP con una carpeta por cliente: el informe anual en PDF y las facturas del periodo, para la Renta y los trimestres.</p>' +
+      '<div class="grid2"><label class="f">Año<select id="lote-y">' + ys.map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f">Facturas de<select id="lote-q"><option value="0">Todo el año</option><option value="1">1.er trimestre</option><option value="2">2.º trimestre</option>' +
+      '<option value="3">3.er trimestre</option><option value="4">4.º trimestre</option></select></label></div>' +
+      '<a class="btn primary" id="lote-link" download href="/api/lote?year=' + y + '&q=0">Descargar el ZIP de todos los clientes</a></section>';
+  }
+  function linkLote() {
+    var a = document.getElementById('lote-link'); if (!a) return;
+    a.href = '/api/lote?year=' + document.getElementById('lote-y').value + '&q=' + document.getElementById('lote-q').value;
+  }
+
+  /* ---------- asesor fiscal ---------- */
+  function vAsesor() {
+    var cs = S.data.asesor.clients, y = S.aseY || hoy().y, q = S.aseQ || 0;
+    var h = '<header class="stack"><h1>Mis clientes</h1><p class="muted">Acceso gratuito para asesores fiscales: el informe anual y las facturas de los propietarios que se lo dan.</p></header>';
+    if (!cs.length) {
+      return h + '<section class="card mejora"><h2>Todavía ningún cliente le ha dado acceso</h2>' +
+        '<p>Pídales que, en Kobro, vayan a <b>Más → Mi asesor fiscal</b> y escriban su correo: <b>' + esc(S.data.user.email) + '</b>.</p>' +
+        '<p class="muted">¿Sus clientes aún no usan Kobro? Recomiéndeselo desde «Más → Recomiende Kobro».</p></section>';
+    }
+    h += '<div class="grid2"><label class="f">Año<select id="ase-y">' + [hoy().y, hoy().y - 1].map(function (x) { return '<option' + (x === y ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></label>' +
+      '<label class="f">Facturas de<select id="ase-q">' + [[0, 'Todo el año'], [1, '1.er trimestre'], [2, '2.º trimestre'], [3, '3.er trimestre'], [4, '4.º trimestre']].map(function (o) {
+        return '<option value="' + o[0] + '"' + (o[0] === q ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label></div>';
+    h += '<div class="list">' + cs.map(function (c) {
+      return '<section class="card"><h2>' + esc(c.name) + '</h2>' + (c.impuestos
+        ? '<div class="btn-row"><a class="btn" download href="/api/report?year=' + y + '&cartera=' + c.ownerId + '">Informe ' + y + ' (PDF)</a>' +
+          '<a class="btn" download href="/api/taxes/zip?year=' + y + '&q=' + q + '&cartera=' + c.ownerId + '">Facturas (ZIP)</a></div>'
+        : '<p class="muted">Su plan de Kobro no incluye el informe anual ni las facturas.</p>') + '</section>';
+    }).join('') + '</div>';
+    return h + '<a class="btn primary" download href="/api/lote?year=' + y + '&q=' + q + '">Descargar todo de todos los clientes (ZIP)</a>';
+  }
+
+  /* ---------- equipo y logo de la gestoría ---------- */
+  var PERMS_EQUIPO = [['clientes', 'Dar de alta y gestionar clientes', 'Añadir clientes, cambiar su acceso o dejar de llevarlos.']].concat(
+    [['inmuebles', 'Inmuebles e inquilinos', 'Dar de alta inmuebles, cambiar inquilinos, IPC y fin de contrato.'], ['suministros', 'Facturas de suministros', 'Subirlas y enviarlas.'],
+      ['cobros', 'Cobros e informes', 'Anotar cobros, facturas de alquiler y descargar informes.'], ['acuerdos', 'Acuerdos de pago', 'Hacer acuerdos y anotar sus cuotas.'],
+      ['contactar', 'Reclamar los pagos', 'Llamar o enviar WhatsApp y correo a los inquilinos.']]);
+  function vEquipo(s) {
+    var st = S.data.pro.staff, ed = s.uid ? st.filter(function (x) { return x.userId === s.uid; })[0] : null;
+    var h = '<button class="back" data-act="volver">‹ Más</button><header class="stack"><h1>' + (ed ? 'Permisos de ' + esc(ed.name) : 'Mi equipo') + '</h1>' +
+      (ed ? '' : '<p class="muted">Personas de su despacho que trabajan con sus clientes. Cada una con su propia clave y solo con los permisos que usted elija.</p>') + '</header>';
+    if (!ed && st.length) {
+      h += '<div class="list">' + st.map(function (x) {
+        var t = PERMS_EQUIPO.filter(function (pm) { return x.perms[pm[0]]; }).map(function (pm) { return pm[1].toLowerCase(); });
+        return '<section class="card"><h2>' + esc(x.name) + (x.pending ? ' <span class="pill warn">Falta que cree su clave</span>' : '') + '</h2><p class="muted">' + esc(x.email) + '</p>' +
+          '<p>' + (t.length ? 'Puede: ' + esc(t.join(', ')) + '.' : 'Solo puede ver los clientes.') + '</p>' +
+          '<div class="btn-row"><button class="btn mini" data-act="equipo-editar" data-id="' + x.userId + '">Cambiar permisos</button>' +
+          (S.confirm === 'e' + x.userId ? '<button class="btn mini danger" data-act="equipo-quitar-si" data-id="' + x.userId + '">Sí, quitarle el acceso</button>'
+            : '<button class="btn mini plain" data-act="equipo-quitar" data-id="' + x.userId + '">Quitar</button>') + '</div></section>';
+      }).join('') + '</div>';
+    }
+    var cur = ed ? ed.perms : { cobros: true, contactar: true };
+    return h + '<form id="form-equipo" class="stack-lg"' + (ed ? ' data-uid="' + ed.userId + '"' : '') + '>' + (ed ? '' : '<h2>Añadir a una persona</h2>' +
+      '<label class="f">Nombre<input type="text" id="eq-nombre" maxlength="60" required></label>' +
+      '<label class="f">Correo<small>Le enviaremos un enlace para crear su contraseña.</small><input type="email" id="eq-mail" inputmode="email" autocapitalize="none" required></label>') +
+      '<fieldset class="card permisos"><legend>¿Qué puede hacer?</legend>' + PERMS_EQUIPO.map(function (pm) {
+        return '<label class="check"><input type="checkbox" id="eqp-' + pm[0] + '"' + (cur[pm[0]] ? ' checked' : '') + '><span><b>' + pm[1] + '</b><small>' + pm[2] + '</small></span></label>';
+      }).join('') + '</fieldset><button class="btn primary" type="submit">' + (ed ? 'Guardar los permisos' : 'Enviar la invitación') + '</button></form>';
+  }
+  function vLogo() {
+    var pr = S.data.pro;
+    return '<button class="back" data-act="volver">‹ Más</button><header class="stack"><h1>Logo de la gestoría</h1>' +
+      '<p class="muted">Aparece en el informe anual de sus clientes y en las facturas de alquiler («Gestionado por ' + esc(pr.org) + '»). Los mensajes que envíe a los inquilinos llevan su nombre al final.</p></header>' +
+      '<section class="card logo-prev">' + (pr.logo ? '<img src="/api/pro/logo?t=' + (S.logoV || 0) + '" alt="Logo de ' + esc(pr.org) + '">' : '<p class="muted">Todavía no ha puesto el logo.</p>') + '</section>' +
+      '<label class="btn primary">' + (pr.logo ? 'Cambiar el logo' : 'Elegir el logo') + '<input type="file" id="logo-file" accept="image/*"></label>' +
+      (pr.logo ? '<button class="link-del" data-act="logo-quitar">Quitar el logo</button>' : '');
+  }
+  /* El logo se pasa a JPEG en el propio móvil (fondo blanco, como mucho 600 px de ancho) antes de subirlo. */
+  function subirLogo(file) {
+    var img = new Image(), url = URL.createObjectURL(file);
+    img.onload = function () {
+      var k = Math.min(1, 600 / img.width, 300 / img.height), cv = document.createElement('canvas');
+      cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      var g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      run(function () { return api('POST', '/api/pro/brand', { logo: cv.toDataURL('image/jpeg', 0.88) }).then(function () { S.logoV = Date.now(); }); }, 'Logo guardado.');
+    };
+    img.onerror = function () { toast('No se ha podido leer esa imagen. Pruebe con otra.'); };
+    img.src = url;
+  }
+
+  /* ---------- asesor fiscal (lado del propietario) y recomendaciones ---------- */
+  function vMiAsesor() {
+    var d = S.data, as = d.asesores || [], inv = d.asesorInvites || [];
+    var h = '<button class="back" data-act="volver">‹ Más</button><header class="stack"><h1>Mi asesor fiscal</h1>' +
+      '<p class="muted">Dele acceso gratuito a su asesor: podrá descargar su informe anual y sus facturas para la Renta y los trimestres. No podrá ver ni cambiar nada más.</p></header>';
+    if (as.length || inv.length) {
+      h += '<div class="list">' + as.map(function (a) {
+        return '<section class="card"><h2>' + esc(a.name) + ' <span class="pill ok">Con acceso</span></h2><p class="muted">' + esc(a.email) + '</p>' +
+          '<button class="link-del" data-act="asesor-quitar" data-v="' + a.userId + '">Quitarle el acceso</button></section>';
+      }).join('') + inv.map(function (i) {
+        return '<section class="card"><h2>' + esc(i.name) + ' <span class="pill ' + (i.expired ? 'bad">Invitación caducada' : 'warn">Invitación enviada') + '</span></h2><p class="muted">' + esc(i.email) + '</p>' +
+          '<button class="link-del" data-act="asesor-quitar" data-v="' + esc(i.code) + '">Anular la invitación</button></section>';
+      }).join('') + '</div>';
+    }
+    return h + '<form id="form-asesor" class="stack-lg"><h2>' + (as.length ? 'Invitar a otro asesor' : 'Invitar a mi asesor') + '</h2>' +
+      '<label class="f">Nombre<input type="text" id="as-nombre" maxlength="60" required></label>' +
+      '<label class="f">Correo de su asesor<input type="email" id="as-mail" inputmode="email" autocapitalize="none" required></label>' +
+      '<button class="btn primary" type="submit">Enviar la invitación</button></form>';
+  }
+  function vRecomendar() {
+    var r = S.data.ref, link = base() + '/?ref=' + r.code, propietario = !esGestoria() && !esAsesor();
+    var txt = 'Te recomiendo Kobro para llevar los alquileres desde el móvil: quién ha pagado, quién debe, facturas de luz y agua y el informe para la Renta. ' +
+      (propietario ? 'Con mi enlace tienes 2 meses gratis: ' : 'Pruébala gratis: ') + link;
+    return '<button class="back" data-act="volver">‹ Más</button><header class="stack"><h1>Recomiende Kobro</h1></header>' +
+      '<section class="card mejora"><h2>' + (propietario ? 'Dos meses gratis para los dos' : 'Gracias por recomendarnos') + '</h2>' +
+      '<p>' + (propietario ? 'Por cada propietario que cree su cuenta con su enlace, <b>usted y esa persona tienen 2 meses del plan Básico gratis</b>.'
+        : 'Comparta su enlace con los propietarios que conozca: <b>ellos tienen 2 meses del plan Básico gratis</b>. Apuntamos cuántos llegan con su enlace; escríbanos y le contamos sus ventajas.') + '</p>' +
+      '<p class="link-copia">' + esc(link) + '</p>' +
+      '<a class="btn good" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(txt) + '">Enviar por WhatsApp</a>' +
+      '<button class="btn" data-act="copiar-ref" data-v="' + esc(link) + '">Copiar el enlace</button>' +
+      '<p class="muted">' + (r.count ? 'Ya ha recomendado a <b>' + r.count + (r.count === 1 ? ' persona' : ' personas') + '</b>. ¡Gracias!' : 'Todavía nadie se ha registrado con su enlace.') + '</p></section>';
+  }
+
   function radiosAcceso(actual) {
     return '<fieldset class="card permisos"><legend>¿Puede el cliente entrar en la app?</legend>' + ['none', 'ver', 'anotar'].map(function (k) {
       return '<label class="radio"><input type="radio" name="acceso" value="' + k + '"' + (k === actual ? ' checked' : '') + '><span><b>' + ACCESOS[k] + '</b><small>' +
@@ -595,18 +716,22 @@
       (S.err ? '<p class="err" role="alert">' + esc(S.err) + '</p>' : '') +
       (S.inactivo && !reg ? '<button class="btn" data-act="reenviar" data-v="' + esc(S.inactivo) + '">Enviarme otra vez el correo de activación</button>' : '') +
       '<form id="form-auth" class="stack-lg">' +
-      (reg ? '<div class="seg"><button type="button" data-act="reg-tipo" data-v="0" aria-pressed="' + !S.regPro + '">Soy propietario</button>' +
-        '<button type="button" data-act="reg-tipo" data-v="1" aria-pressed="' + S.regPro + '">Soy gestoría o administrador</button></div>' +
-        (S.regPro ? '<p class="msg">Pruebe Kobro con todos sus clientes <b>30 días gratis</b>. No hace falta tarjeta.</p>' +
-          '<label class="f">Nombre de la gestoría o del despacho<input type="text" id="auth-org" autocomplete="organization" required maxlength="80"></label>' : '') +
-        '<label class="f">' + (S.regPro ? 'Su nombre (persona de contacto)' : 'Su nombre') + '<input type="text" id="auth-nombre" autocomplete="name" required></label>' +
+      (reg ? '<fieldset class="card permisos tipos"><legend>¿Quién es usted?</legend>' + [
+          ['owner', 'Propietario', 'Llevo mis propios alquileres.'],
+          ['gestoria', 'Gestoría o administrador', 'Llevo los alquileres de mis clientes. 30 días gratis.'],
+          ['asesor', 'Asesor fiscal', 'Preparo la Renta de mis clientes. Gratis.']].map(function (o) {
+          return '<label class="radio"><input type="radio" name="reg-tipo" data-act="reg-tipo" data-v="' + o[0] + '"' + (S.regTipo === o[0] ? ' checked' : '') + '><span><b>' + o[1] + '</b><small>' + o[2] + '</small></span></label>';
+        }).join('') + '</fieldset>' +
+        (S.regTipo === 'gestoria' ? '<label class="f">Nombre de la gestoría o del despacho<input type="text" id="auth-org" autocomplete="organization" required maxlength="80"></label>' : '') +
+        (S.regTipo === 'asesor' ? '<label class="f">Nombre de su despacho<small>Si quiere. Lo verán sus clientes.</small><input type="text" id="auth-org" autocomplete="organization" maxlength="80"></label>' : '') +
+        '<label class="f">' + (S.regTipo === 'owner' ? 'Su nombre' : 'Su nombre (persona de contacto)') + '<input type="text" id="auth-nombre" autocomplete="name" required></label>' +
         '<label class="f">Su correo electrónico<small>Le enviaremos un enlace para activar la cuenta.</small>' +
         '<input type="email" id="auth-mail" inputmode="email" autocomplete="email" autocapitalize="none" required></label>' +
         '<label class="f">Su número de móvil<input type="tel" id="auth-tel" inputmode="tel" autocomplete="tel" required></label>'
         : '<label class="f">Su correo o su móvil<input type="text" id="auth-tel" autocomplete="username" autocapitalize="none" required></label>') +
       '<label class="f">Clave' + (reg ? '<small>Invéntese una de al menos 6 números o letras y apúntela.</small>' : '') +
       '<input type="password" id="auth-pin" autocomplete="' + (reg ? 'new-password' : 'current-password') + '" required minlength="6"></label>' +
-      (reg && S.regPro ? '<label class="check"><input type="checkbox" id="auth-terms"><span>Acepto las <a href="/condiciones-profesionales" target="_blank" rel="noopener">condiciones para profesionales</a> (encargo del tratamiento de los datos de mis clientes).</span></label>' : '') +
+      (reg && S.regTipo === 'gestoria' ? '<label class="check"><input type="checkbox" id="auth-terms"><span>Acepto las <a href="/condiciones-profesionales" target="_blank" rel="noopener">condiciones para profesionales</a> (encargo del tratamiento de los datos de mis clientes).</span></label>' : '') +
       (reg ? AVISO_PRIV : '') +
       '<button class="btn primary" type="submit">' + (reg ? 'Crear mi cuenta' : 'Entrar') + '</button></form>' +
       (reg ? '' : '<button class="btn plain" data-act="auth" data-v="olvido">He olvidado mi clave</button>') +
@@ -1457,7 +1582,7 @@
   /* «Más»: lista corta de opciones; cada una abre su pantalla. */
   function seccionesCuenta() {
     var d = S.data, pl = d.plan, out = [];
-    var plan = !esGestoria() && esPropietario() && !d.managedBy, h;
+    var plan = !esGestoria() && !esAsesor() && esPropietario() && !d.managedBy, h;
     if (plan) out.push({ id: 'plan', t: 'Mi plan', s: pl.name + (pl.trialUntil ? ' · prueba hasta el ' + fecha(pl.trialUntil) : ''), h: '<section class="card"><h2>Mi plan: ' + esc(pl.name) + '</h2>' +
         '<div class="kv"><span>Inmuebles</span><b class="r">' + d.properties.length + (pl.maxProperties == null ? ' (sin límite)' : ' de ' + pl.maxProperties) + '</b></div>' +
         '<div class="kv"><span>Personas que me ayudan</span><b class="r">' + (d.helpers.length + d.invites.length) + (pl.maxHelpers == null ? ' (sin límite)' : ' de ' + pl.maxHelpers) + '</b></div>' +
@@ -1494,7 +1619,7 @@
       }).join('') + '</div></section>';
     out.push({ id: 'texto', t: 'Tamaño del texto', s: NOMBRES_TAM[Math.max(0, ESCALAS.indexOf(S.fs))], h: h });
     h = '';
-    if (esPropietario() && d.fiscal && !esGestoria() && !d.readOnly) {
+    if (esPropietario() && d.fiscal && !esGestoria() && !esAsesor() && !d.readOnly) {
       h += '<section class="card"><h2>Datos para las facturas</h2><p class="muted">Aparecen como emisor en las facturas de alquiler. Las facturas se numeran por año: ' + d.today.slice(0, 4) + '-' + esc(d.fiscal.series) + '-0001, 0002…</p>' +
         '<form id="form-fiscal" class="stack">' +
         '<label class="f">Nombre o razón social<input type="text" id="fis-nombre" maxlength="100" value="' + esc(d.fiscal.name) + '"></label>' +
@@ -1536,6 +1661,8 @@
       h += '<section class="card"><h2>Sus alquileres los lleva ' + esc(d.managedBy) + '</h2>' +
         '<p>' + (d.readOnly ? 'Puede ver sus cobros, lo pendiente y el informe anual. Para cambiar algo, hable con su gestoría.' : 'Puede ver y anotar sus cobros.') + '</p>' +
         '<p class="muted">Su plan está incluido.</p></section>';
+    } else if (esAsesor()) {
+      h += '<section class="card"><h2>Asesor fiscal</h2><p>Su cuenta es gratuita: descarga el informe anual y las facturas de los clientes que le dan acceso.</p></section>';
     } else if (!esPropietario()) {
       h += '<section class="card"><h2>Usuario autorizado de ' + esc(d.cartera.ownerName) + '</h2>' +
         (PERMS.some(function (x) { return d.cartera.can[x.id]; }) ? '<p>Solo ve los apartados de lo que puede hacer: ' + esc(resumen(d.cartera.can).toLowerCase()) + '.</p>'
@@ -1550,7 +1677,16 @@
       menu.push('<button class="row menu" data-act="cuenta-sec" data-v="' + x.id + '"><span><span class="t">' + esc(x.t) + '</span>' +
         (x.s ? '<br><span class="s">' + esc(x.s) + '</span>' : '') + '</span><span class="amt">›</span></button>');
     });
-    if (!esGestoria() || !enMisClientes()) menu.push('<button class="row menu" data-act="ir" data-screen="avisos"><span><span class="t">Avisos en el móvil</span><br><span class="s">Cuando un inquilino se retrasa</span></span><span class="amt">›</span></button>');
+    var fila = function (scr, t, sub) { return '<button class="row menu" data-act="ir" data-screen="' + scr + '"><span><span class="t">' + t + '</span><br><span class="s">' + sub + '</span></span><span class="amt">›</span></button>'; };
+    if (d.pro && d.pro.boss) {
+      menu.unshift(fila('logo', 'Logo de la gestoría', d.pro.logo ? 'En los informes y facturas de sus clientes' : 'Póngalo en los informes de sus clientes'));
+      menu.unshift(fila('equipo', 'Mi equipo', d.pro.staff.length ? d.pro.staff.length + (d.pro.staff.length === 1 ? ' persona' : ' personas') : 'Personas de su despacho, con permisos'));
+    }
+    if (esPropietario() && !esGestoria() && !esAsesor() && !d.managedBy && !d.readOnly)
+      menu.push(fila('mi-asesor', 'Mi asesor fiscal', (d.asesores || []).length ? (d.asesores || []).map(function (a) { return esc(a.name); }).join(', ') : 'Dele acceso gratis para la Renta'));
+    if (d.ref && (!esGestoria() || (d.pro && d.pro.boss)) && !d.authorized)
+      menu.push(fila('recomendar', 'Recomiende Kobro', esGestoria() || esAsesor() ? 'Comparta su enlace con sus clientes' : '2 meses gratis para usted y para quien invite'));
+    if (!esAsesor() && (!esGestoria() || !enMisClientes())) menu.push('<button class="row menu" data-act="ir" data-screen="avisos"><span><span class="t">Avisos en el móvil</span><br><span class="s">Cuando un inquilino se retrasa</span></span><span class="amt">›</span></button>');
     if (!instalada()) menu.push('<button class="row menu" data-act="ir" data-screen="instalar"><span><span class="t">Tener la app en el móvil</span><br><span class="s">Ábrala con un solo toque</span></span><span class="amt">›</span></button>');
     h += '<div class="list">' + menu.join('') + '</div>' +
       (d.user.isAdmin ? '<a class="btn" href="/admin">Panel de administración</a>' : '') +
@@ -1610,10 +1746,14 @@
       else if (s && s.name === 'cobrar-todo') h = vCobrarTodo(s);
       else if (s && s.name === 'cuenta-sec') h = vCuentaSec(s);
       else if (s && s.name === 'avisos') h = vAvisos();
+      else if (s && s.name === 'equipo') h = vEquipo(s);
+      else if (s && s.name === 'logo') h = vLogo();
+      else if (s && s.name === 'mi-asesor') h = vMiAsesor();
+      else if (s && s.name === 'recomendar') h = vRecomendar();
       else if (s && s.name === 'nuevo-cliente') h = vNuevoCliente();
       else if (s && s.name === 'cliente') h = vCliente(s);
       else if (s && s.name === 'borrar-cuenta') h = vBorrarCuenta();
-      else h = { inicio: vInicio, pendiente: vPendiente, facturas: vFacturas, impuestos: vImpuestos, pisos: vPisos, cuenta: vCuenta, clientes: vClientes }[S.tab]();
+      else h = { inicio: vInicio, pendiente: vPendiente, facturas: vFacturas, impuestos: vImpuestos, pisos: vPisos, cuenta: vCuenta, clientes: esAsesor() ? vAsesor : vClientes }[S.tab]();
       if (esGestoria() && !mc) h = barraCliente() + h;
       tabsBar.hidden = false; appEl.classList.remove('no-tabs');
       var barra = tabs.filter(function (t) { return t.id !== 'impuestos'; }), actual = S.tab === 'impuestos' ? 'cuenta' : S.tab;
@@ -1658,13 +1798,23 @@
       go({ name: scr });
     }
     else if (act === 'mejorar') mejorar(b.getAttribute('data-v') || null);
+    else if (act === 'equipo-editar') go({ name: 'equipo', uid: id });
+    else if (act === 'equipo-quitar') { S.confirm = 'e' + id; render(false); }
+    else if (act === 'equipo-quitar-si') { S.confirm = null; run(function () { return api('DELETE', '/api/pro/staff/' + id); }, 'Ya no tiene acceso.'); }
+    else if (act === 'logo-quitar') run(function () { return api('POST', '/api/pro/brand', { logo: '' }); }, 'Logo quitado.');
+    else if (act === 'asesor-quitar') run(function () { return api('DELETE', '/api/asesor-invite/' + b.getAttribute('data-v')); }, 'Acceso quitado.');
+    else if (act === 'copiar-ref') {
+      var lk = b.getAttribute('data-v');
+      (navigator.clipboard ? navigator.clipboard.writeText(lk) : Promise.reject()).then(function () { toast('Enlace copiado. Péguelo donde quiera enviarlo.'); },
+        function () { toast('Mantenga el dedo sobre el enlace para copiarlo.'); });
+    }
     else if (act === 'avisos-on') activarAvisos();
     else if (act === 'avisos-off') desactivarAvisos();
     else if (act === 'aviso-prueba') run(function () { return api('POST', '/api/push/test', {}); }, 'Aviso enviado: le llegará en unos segundos.');
     else if (act === 'cuenta-avisos') { S.tab = 'cuenta'; go({ name: 'avisos' }); }
     else if (act === 'no-avisos') { try { localStorage.setItem('klyp_no_avisos', '1'); } catch (e) { /* sin almacenamiento */ } render(false); }
     else if (act === 'olvido-otra') { S.olvidoEnviado = ''; S.err = ''; render(false); }
-    else if (act === 'reg-tipo') { S.regPro = b.getAttribute('data-v') === '1'; S.err = ''; render(false); }
+    else if (act === 'reg-tipo') { S.regTipo = b.getAttribute('data-v'); S.err = ''; render(false); }
     else if (act === 'ver-cliente') { S.cartera = String(id); S.tab = 'inicio'; S.screen = null; load(true).catch(fail); }
     else if (act === 'mis-clientes') { S.cartera = String(S.data.user.id); S.tab = 'clientes'; S.screen = null; S.proClients = null; load(true).catch(fail); }
     else if (act === 'gestionar-cliente') go({ name: 'cliente', id: id });
@@ -1850,6 +2000,9 @@
     if (/^ac-/.test(ev.target.id)) previa();
     if (/^ipc-(pct|fecha)$/.test(ev.target.id)) previaIpc(); if (/^con-(renta|iva|irpf)$/.test(ev.target.id)) totalContrato(); if (ev.target.id === 'con-inicio') pasados(); });
   document.addEventListener('change', function (ev) {
+    if (ev.target.id === 'logo-file' && ev.target.files[0]) { subirLogo(ev.target.files[0]); return; }
+    if (ev.target.id === 'lote-y' || ev.target.id === 'lote-q') { linkLote(); return; }
+    if (ev.target.id === 'ase-y' || ev.target.id === 'ase-q') { S.aseY = Number(document.getElementById('ase-y').value); S.aseQ = Number(document.getElementById('ase-q').value); render(false); return; }
     var t = ev.target;
     if (/^ac-/.test(t.id)) { previa(); return; }
     if (/^con-(iva|irpf)$/.test(t.id)) { totalContrato(); return; }
@@ -1951,7 +2104,7 @@
       S.inactivo = '';
       if (reg) {
         api('POST', '/api/register', { name: v('auth-nombre'), email: v('auth-mail'), phone: ident, pin: document.getElementById('auth-pin').value,
-          kind: S.regPro ? 'gestoria' : 'owner', org: S.regPro ? v('auth-org') : '', terms: S.regPro ? document.getElementById('auth-terms').checked : false })
+          kind: S.regTipo, org: S.regTipo !== 'owner' ? v('auth-org') : '', terms: S.regTipo === 'gestoria' ? document.getElementById('auth-terms').checked : false, ref: S.ref })
           .then(function (r) {
             /* La cuenta queda pendiente: la invitación se acepta al activarla. */
             S.err = ''; S.pendiente = r.email; S.auth = 'revisar';
@@ -2093,6 +2246,15 @@
         return api('PUT', '/api/me/fiscal', { name: v('fis-nombre'), nif: v('fis-nif'), series: v('fis-serie'), street: v('fis-calle'), number: v('fis-num'),
           zip: v('fis-cp'), town: v('fis-pob'), city: v('fis-mun'), province: v('fis-prov'), phone: v('fis-tel'), email: v('fis-mail'), iban: v('fis-iban') });
       }, 'Datos fiscales guardados.');
+    } else if (f === 'form-equipo') {
+      var fe = document.getElementById('form-equipo'), euid = fe.getAttribute('data-uid'), eperms = {};
+      PERMS_EQUIPO.forEach(function (pm) { eperms[pm[0]] = document.getElementById('eqp-' + pm[0]).checked; });
+      run(function () {
+        return (euid ? api('PUT', '/api/pro/staff/' + euid, { perms: eperms }) : api('POST', '/api/pro/staff', { name: v('eq-nombre'), email: v('eq-mail'), perms: eperms }))
+          .then(function () { S.screen = { name: 'equipo' }; });
+      }, euid ? 'Permisos guardados.' : 'Invitación enviada: le llegará un correo para crear su contraseña.');
+    } else if (f === 'form-asesor') {
+      run(function () { return api('POST', '/api/asesor-invite', { name: v('as-nombre'), email: v('as-mail') }); }, 'Invitación enviada a su asesor.');
     } else if (f === 'form-cliente') {
       var acc = (document.querySelector('input[name=acceso]:checked') || {}).value || 'none';
       run(function () {

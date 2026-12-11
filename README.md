@@ -147,7 +147,10 @@ En `/admin`, botón **Ver** del usuario → **Borrar datos**:
 - **Gestionar un cliente:** cambiar el acceso (si se le quita, deja de poder entrar al momento), reenviar el correo, **dejar de llevarlo** (conserva su cuenta y sus datos, con 30 días del plan Básico; si no tenía correo, hay que ponerlo para que pueda crear su clave) o **borrarlo** (solo si no entra con su propia clave; hay que escribir su nombre).
 - Una gestoría no puede borrar su cuenta mientras tenga clientes que no entran en la app.
 - Textos de correo nuevos (editables en `/admin`): «Cliente dado de alta por una gestoría» y «La gestoría deja de llevar a un cliente».
-- **Pendiente (fases siguientes):** empleados de la gestoría, su nombre y logo en PDF y mensajes, descargas de todos los clientes a la vez, acceso gratis para asesores fiscales y pago automático.
+- **Mi equipo (Más → Mi equipo):** el titular de la gestoría da de alta a las personas de su despacho (nombre y correo). Les llega un correo para crear su clave. Cada una entra con su propia clave y solo puede hacer lo que el titular marque: dar de alta y gestionar clientes, inmuebles e inquilinos, facturas de suministros, cobros e informes, acuerdos de pago y reclamar los pagos. «Cambiar permisos» y «Quitar» (borra la cuenta de esa persona, no los datos de los clientes). El número máximo de personas es el de «Personas que ayudan» del plan. Si la gestoría se pausa o se borra, sus empleados tampoco pueden entrar.
+- **Logo de la gestoría (Más → Logo de la gestoría):** se sube una imagen (el móvil la reduce sola). Sale en el informe anual de sus clientes («Preparado por…») y en las facturas de alquiler («Gestionado por…»). Los mensajes a los inquilinos llevan el nombre de la gestoría al final.
+- **Descargar todo de una vez:** al final de «Mis clientes», se elige el año y el periodo y se descarga un ZIP con una carpeta por cliente (informe anual en PDF y facturas). El buscador limita la descarga a los clientes buscados. Lo pueden usar el titular y los empleados con permiso de «Cobros e informes».
+- **Pago automático del plan Profesional:** pendiente de la pasarela de pago (Stripe). Hoy se marca a mano en `/admin` con «Marcar como pagada».
 
 ## Usuarios autorizados y permisos
 
@@ -229,7 +232,7 @@ En el formulario de Google Play ponga como política de privacidad `https://alqu
 - **Dónde funcionan:** Android (Chrome y la app de Google Play) y ordenador. En **iPhone** solo con la app añadida a la pantalla de inicio (iOS 16.4 o posterior); la pantalla lo explica y enlaza a la guía.
 - «Enviarme un aviso de prueba» comprueba que llegan. «Desactivar los avisos en este móvil» los quita.
 - **Cómo funciona:** avisos web estándar (Web Push) sin servicios de pago. El servidor firma cada aviso con su propia clave (se crea sola la primera vez y se guarda en la base de datos) y solo «despierta» al móvil; el texto lo pide el móvil a la app, así nunca viaja por fuera. El servidor necesita poder conectarse por internet a los servicios de avisos de Google, Apple y Mozilla.
-- Los usuarios autorizados y las gestorías todavía no reciben avisos (solo el propietario de sus alquileres).
+- **También los reciben** las personas que ayudan (con permiso de cobros, acuerdos o reclamar pagos), las gestorías y sus empleados (con esos mismos permisos), de todos los alquileres que llevan. El texto dice de quién es cada alquiler: «… (de Antonio García)».
 
 ## Calculadora del IPC y plantilla de Excel (captación)
 
@@ -385,11 +388,22 @@ Todo está en el volumen `/data`. Programe una copia periódica de ese volumen (
 - **Los enlaces de las facturas salen con otra dirección:** revise `PUBLIC_URL`.
 - **La hora no cuadra:** revise la variable `TZ`.
 
+## Asesores fiscales (gratis)
+
+- **Alta:** en `/app?registro=asesor` (o desde `/profesionales`, «¿Es asesor fiscal?»), o cuando un propietario le invita.
+- **Invitar:** el propietario va a **Más → Mi asesor fiscal**, escribe su nombre y correo y le llega un correo para entrar. «Quitarle el acceso» lo corta al momento.
+- **Qué ve el asesor:** la lista de los propietarios que le han dado acceso, con el informe anual (PDF) y las facturas (ZIP) de cada uno, y un botón para descargar todo de todos de una vez. No ve ni puede cambiar nada más. Su cuenta es gratis y no tiene plan.
+
+## Recomiende Kobro
+
+- En **Más → Recomiende Kobro** cada usuario tiene su enlace (`/?ref=CÓDIGO`) para enviarlo por WhatsApp o copiarlo.
+- Si un propietario crea su cuenta con ese enlace, **los dos tienen 2 meses del plan Básico gratis** (si ya tenían una prueba, se alarga). La portada guarda el código aunque la persona navegue antes de registrarse.
+- En `/admin` cada usuario muestra «Recomendado por…» y cuántas recomendaciones lleva. Las ventajas para gestorías y asesores que recomiendan se acuerdan a mano.
+
 ## Pendiente para más adelante
 
 - Cobro automático de las suscripciones (por ejemplo con Stripe).
 - Cumplimiento de VERI*FACTU en las facturas de alquiler.
-- Recuperación de clave sin pasar por el administrador (por SMS o correo).
 - Envío de las facturas por WhatsApp sin intervención (API de WhatsApp Business de Meta).
 - Dominio propio para Kobro (hoy `alquileres.klyp.es`): cambiar también `PUBLIC_URL` en Coolify.
 - Textos de correo personalizados en `/admin` antes del cambio de nombre: si alguno dice «KLYP Alquileres», cámbielo a mano o pulse «Restaurar el original».
