@@ -14,16 +14,16 @@
   var TABS = [
     { id: 'inicio', mod: 'pagos', label: 'Inicio', svg: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="9" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="14" width="8" height="7" rx="2"/></svg>' },
     { id: 'pendiente', mod: 'pagos', label: 'Pendiente', svg: '<svg class="i" viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/><path d="M12 10v4.5"/><path d="M12 17.5v.2"/></svg>' },
-    { id: 'facturas', mod: 'suministros', label: 'Suministros', svg: '<svg class="i" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>' },
-    { id: 'impuestos', mod: 'pagos', taxes: true, label: 'Impuestos', svg: '<svg class="i" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>' },
+    { id: 'facturas', mod: 'suministros', show: function () { return can('suministros') || cobraSum(); }, label: 'Suministros', svg: '<svg class="i" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>' },
+    { id: 'impuestos', mod: 'pagos', edit: true, taxes: true, label: 'Impuestos', svg: '<svg class="i" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>' },
     { id: 'pisos', mod: 'inmuebles', label: 'Inmuebles', svg: '<svg class="i" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/></svg>' },
     { id: 'cuenta', label: 'Cuenta', svg: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1-3.800 4-5.500 7.500-5.500s6.500 1.700 7.500 5.500"/></svg>' }
   ];
-  /* Permisos de un usuario autorizado: ve todo lo del propietario; cada permiso habilita unas acciones. */
+  /* Permisos de un usuario autorizado: solo ve los apartados de sus permisos y solo puede hacer lo que permiten. */
   var PERMS = [
     { id: 'inmuebles', label: 'Añadir inmuebles', help: 'Dar de alta inmuebles y gestionar inmuebles e inquilinos (cambios, IPC, finalizar contrato).' },
     { id: 'suministros', label: 'Añadir facturas de suministros', help: 'Subir facturas, enviarlas y marcarlas como cobradas.' },
-    { id: 'cobros', label: 'Gestionar cobros', help: 'Anotar y quitar cobros, corregir importes y emitir facturas de alquiler.' },
+    { id: 'cobros', label: 'Gestionar cobros', help: 'Anotar y quitar cobros de alquileres y de suministros, corregir importes y emitir facturas de alquiler.' },
     { id: 'acuerdos', label: 'Gestionar acuerdos de pago', help: 'Hacer acuerdos y anotar sus cuotas.' },
     { id: 'contactar', label: 'Contactar para reclamar los pagos', help: 'Llamar, enviar WhatsApp o correo con lo que debe.' }
   ];
@@ -113,6 +113,8 @@
   function suma(arr, k) { return arr.reduce(function (a, x) { return a + x[k]; }, 0); }
   function lv(m) { return S.data.cartera.perms[m]; }
   function can(m) { return lv(m) >= 2; }
+  /* Cobrar y enviar facturas de suministros: quien las sube o quien gestiona los cobros. */
+  function cobraSum() { return can('suministros') || (can('pagos') && lv('suministros') >= 1); }
   function esPropietario() { return S.data.cartera.role === 'owner'; }
   function listaMeses(arr) {
     var n = arr.map(function (mo) { return mes(mo.ym); });
@@ -136,7 +138,7 @@
   function periodo(c) { return c.endDate ? 'Del ' + fechaC(c.startDate) + ' al ' + fechaC(c.endDate) : 'Desde el ' + fechaC(c.startDate); }
   function resumen(perms) {
     var t = PERMS.filter(function (m) { return perms[m.id]; }).map(function (m) { return m.label; });
-    return t.length ? t.join(' · ') : 'Solo puede ver';
+    return t.length ? t.join(' · ') : 'Sin permisos';
   }
 
   /* Prepara los datos del servidor: inquilino actual y meses de todos los inquilinos, en orden. */
@@ -394,7 +396,7 @@
             }).join('') +
             x.u.map(function (u) {
               return '<div class="kv"><span><b>Factura de ' + esc(tipo(u).toLowerCase()) + '</b><br>' + eur(u.amount) + ' · ' + fechaC(u.billDate) + '</span>' +
-                (can('suministros') ? '<button class="btn mini" data-act="factura-pagada" data-id="' + u.id + '">Cobrar</button>' : '') + '</div>';
+                (cobraSum() ? '<button class="btn mini" data-act="factura-pagada" data-id="' + u.id + '">Cobrar</button>' : '') + '</div>';
             }).join('') +
             x.ags.map(function (a) {
               var e = estAc(a);
@@ -543,7 +545,7 @@
         var cu = contrato(p, u.contractId);
         return '<div class="kv"><span><b>' + esc(tipo(u)) + '</b> · ' + eur(u.amount) + '<br><span class="muted">' + fechaC(u.billDate) +
           (cu && cu !== c ? ' · ' + esc(cu.tenant) : '') + (u.sentAt ? '' : ' · sin enviar') + '</span></span>' +
-          (can('suministros') ? '<button class="btn mini" data-act="factura-pagada" data-id="' + u.id + '">Cobrar</button>' : '') + '</div>';
+          (cobraSum() ? '<button class="btn mini" data-act="factura-pagada" data-id="' + u.id + '">Cobrar</button>' : '') + '</div>';
       }).join('') : '<p class="muted">Ninguna.</p>') +
         (function () {
           var r = resumenFacturas(S.data.utilities.filter(function (x) { return x.propertyId === id; }));
@@ -732,7 +734,7 @@
     };
   }
   function vFacturas() {
-    var conSum = S.data.properties.filter(function (p) { return p.utilities; }), edit = can('suministros'), y = hoy().y;
+    var conSum = S.data.properties.filter(function (p) { return p.utilities; }), edit = can('suministros'), cobra = cobraSum(), y = hoy().y;
     if (S.facProp && !prop(S.facProp)) S.facProp = 0;
     var us = S.data.utilities.filter(function (u) { return !S.facProp || u.propertyId === S.facProp; });
     var pend = us.filter(function (u) { return !u.paidOn; }), hechas = us.filter(function (u) { return u.paidOn; });
@@ -751,9 +753,9 @@
         (!u.paidOn && u.emailError && !u.emailSentAt ? ' <span class="pill bad">Correo no enviado</span>' : '') + '</p>' +
         '<h2>' + esc(tipo(u)) + ' · ' + eur(u.amount) + '</h2><p class="muted">' + esc(nom(p)) + ' · ' + esc(w.c.tenant) + ' · factura del ' + fechaC(u.billDate) + '</p>' +
         (!u.paidOn && u.emailError && !u.emailSentAt ? '<p class="err">' + esc(u.emailError) + '</p>' : '') +
-        (u.paidOn ? '' : botonesEnvio(u, !u.sentAt)) +
+        (u.paidOn || !cobra ? '' : botonesEnvio(u, !u.sentAt)) +
         '<div class="btn-row"><a class="btn" target="_blank" rel="noopener" href="' + u.url + '">Ver el PDF</a>' +
-        (edit ? (u.paidOn ? '<button class="btn plain" data-act="factura-impagada" data-id="' + u.id + '">Quitar el cobro</button>'
+        (cobra ? (u.paidOn ? '<button class="btn plain" data-act="factura-impagada" data-id="' + u.id + '">Quitar el cobro</button>'
           : '<button class="btn" data-act="factura-pagada" data-id="' + u.id + '">Cobrar</button>') : '<span></span>') + '</div>' +
         (edit ? (S.confirm === 'u' + u.id
           ? '<p class="err">¿Seguro que quiere borrar esta factura?</p><div class="btn-row"><button class="btn danger" data-act="borrar-factura-si" data-id="' + u.id + '">Sí, borrarla</button>' +
@@ -1020,8 +1022,9 @@
         }).join('') +
         '<button class="btn" data-act="ir" data-screen="invitar">+ Añadir una persona</button></section>';
     } else {
-      h += '<section class="card"><h2>Usuario autorizado de ' + esc(d.cartera.ownerName) + '</h2><p>Puede ver todos sus alquileres.' +
-        ' Además puede: ' + esc(resumen(d.cartera.can).toLowerCase()) + '.</p>' +
+      h += '<section class="card"><h2>Usuario autorizado de ' + esc(d.cartera.ownerName) + '</h2>' +
+        (PERMS.some(function (x) { return d.cartera.can[x.id]; }) ? '<p>Solo ve los apartados de lo que puede hacer: ' + esc(resumen(d.cartera.can).toLowerCase()) + '.</p>'
+          : '<p class="msg">' + esc(d.cartera.ownerName) + ' todavía no le ha dado permiso para ningún apartado.</p>') +
         (d.authorized ? '<p class="muted">Su cuenta no tiene alquileres propios. Si quiere llevar los suyos, necesita una suscripción: póngase en contacto con KLYP.</p>' : '') + '</section>';
     }
     h += '<section class="card"><h2>Tamaño del texto</h2><p class="muted">Se guarda en su cuenta: lo verá igual en todos sus dispositivos.</p>' +
@@ -1079,7 +1082,7 @@
     if (!S.data) {
       h = vAuth(); tabsBar.hidden = true; appEl.classList.add('no-tabs');
     } else {
-      var tabs = TABS.filter(function (t) { return (!t.mod || lv(t.mod) >= 1) && (!t.taxes || S.data.taxes); });
+      var tabs = TABS.filter(function (t) { return (!t.mod || lv(t.mod) >= (t.edit ? 2 : 1)) && (!t.show || t.show()) && (!t.taxes || S.data.taxes); });
       if (!tabs.some(function (t) { return t.id === S.tab; })) S.tab = tabs[0].id;
       if (s && s.name === 'piso') h = vPiso(s.id);
       else if (s && s.name === 'form-piso') h = vFormPiso(s.id);

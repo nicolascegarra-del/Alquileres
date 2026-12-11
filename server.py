@@ -407,10 +407,14 @@ def member_perms(row):
 
 
 def levels(perms):
-    """Niveles internos que usa el resto del código (1 ve, 2 ve y actúa) a partir de los permisos nuevos."""
-    return {"pagos": 2 if perms["cobros"] else 1, "acuerdos": 2 if perms["acuerdos"] else 1,
-            "contactar": 2 if perms["contactar"] else 1, "suministros": 2 if perms["suministros"] else 1,
-            "inmuebles": 2 if perms["inmuebles"] else 1}
+    """Niveles internos que usa el resto del código (0 no lo ve, 1 solo ve, 2 ve y actúa) a partir de los permisos.
+    Un autorizado solo ve los apartados de sus permisos: lo que deben los inquilinos lo ve quien cobra, hace
+    acuerdos o reclama; los suministros, quien sube facturas o gestiona cobros (que también cobra los suministros)."""
+    deudas = perms["cobros"] or perms["acuerdos"] or perms["contactar"]
+    return {"pagos": 2 if perms["cobros"] else (1 if deudas else 0),
+            "acuerdos": 2 if perms["acuerdos"] else 0, "contactar": 2 if perms["contactar"] else 0,
+            "suministros": 2 if perms["suministros"] else (1 if deudas else 0),
+            "inmuebles": 2 if perms["inmuebles"] else 0}
 
 
 def is_authorized(con, u):
@@ -1477,7 +1481,14 @@ class Handler(BaseHTTPRequestHandler):
                 return None
 
         if r == "utilities":
-            self.need_edit(lv, "suministros")
+            # Subir, leer y borrar facturas: permiso de suministros. Cobrarlas y enviarlas al inquilino:
+            # también quien gestiona los cobros.
+            cobra = lv["suministros"] >= 2 or (lv["pagos"] >= 2 and lv["suministros"] >= 1)
+            if m == "POST" and len(seg) == 3 and seg[2] in ("paid", "email", "sent"):
+                if not cobra:
+                    raise ApiError(403, "No tiene permiso para cobrar facturas de suministros.")
+            else:
+                self.need_edit(lv, "suministros")
             if m == "POST" and len(seg) == 1:
                 return self.new_utility(con, owner_id, data)
             if m == "POST" and seg[1:] == ["read"]:
@@ -2128,7 +2139,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def taxes_data(self, con, owner_id, lv, q):
         """Facturas de alquiler (ventas) y de suministros de un periodo, para los impuestos."""
-        if lv["pagos"] < 1:
+        if lv["pagos"] < 2:
             raise ApiError(403, "No tiene permiso para ver este apartado.")
         if con.execute("SELECT taxes_off FROM users WHERE id=?", (owner_id,)).fetchone()[0]:
             raise ApiError(403, "El apartado Impuestos no está activado en esta cuenta.")

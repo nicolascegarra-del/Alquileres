@@ -96,14 +96,15 @@ En `/admin`, botón **Ver** del usuario → **Borrar datos**:
 
 ## Usuarios autorizados y permisos
 
-- **Usuario autorizado:** la persona que entra por una invitación. Ve todos los alquileres de quien le invitó y **no tiene alquileres propios**; para tenerlos necesita una suscripción, y el superadmin lo cambia en `/admin` con «Pasar a propietario».
+- **Usuario autorizado:** la persona que entra por una invitación. Trabaja en los alquileres de quien le invitó y **no tiene alquileres propios**; para tenerlos necesita una suscripción, y el superadmin lo cambia en `/admin` con «Pasar a propietario».
 - Las cuentas que ya existían y ayudan a alguien sin tener inmuebles propios cuentan como autorizadas. Las que tienen inmuebles propios siguen siendo de propietario (conservan sus alquileres y además ven los de quien les invitó).
-- **Permisos** (el propietario los marca al invitar y los cambia en Cuenta → «Cambiar permisos»). El autorizado siempre puede **ver** todo; los permisos habilitan las acciones:
+- **Permisos** (el propietario los marca al invitar y los cambia en Cuenta → «Cambiar permisos»). El autorizado **solo ve los apartados de sus permisos** y solo puede hacer lo que permiten:
   - **Añadir inmuebles:** alta de inmuebles y gestión de inmuebles e inquilinos (cambios, cambio de inquilino, IPC, finalizar contrato, quitar).
-  - **Añadir facturas de suministros:** subirlas, enviarlas y marcarlas como cobradas.
-  - **Gestionar cobros:** anotar y quitar cobros, corregir importes y emitir facturas de alquiler.
-  - **Gestionar acuerdos de pago:** hacer acuerdos y anotar sus cuotas.
-  - **Contactar para reclamar los pagos:** botón Contactar (llamada, WhatsApp, correo) y envío del acuerdo por WhatsApp.
+  - **Añadir facturas de suministros:** pestaña Suministros; subirlas, enviarlas y marcarlas como cobradas.
+  - **Gestionar cobros:** pestañas Inicio, Pendiente, Suministros e Impuestos; anotar y quitar cobros de alquileres **y de suministros**, enviar las facturas de suministros al inquilino, corregir importes y emitir facturas de alquiler. No puede subir ni borrar facturas de suministros.
+  - **Gestionar acuerdos de pago:** pestañas Inicio y Pendiente; hacer acuerdos y anotar sus cuotas.
+  - **Contactar para reclamar los pagos:** pestañas Inicio y Pendiente; botón Contactar (llamada, WhatsApp, correo) y envío del acuerdo por WhatsApp.
+  - La pestaña Inmuebles solo aparece con «Añadir inmuebles». Sin ningún permiso, el autorizado solo ve Cuenta.
 - Los invitados anteriores a este cambio conservan sus permisos traducidos: «ver y anotar» en Pagos → cobros, acuerdos y contactar; en Suministros → añadir facturas; en Inmuebles → añadir inmuebles. Los permisos antiguos no se borran de la base de datos; los nuevos se guardan aparte en cuanto se cambian.
 - **El administrador**, en `/admin`, puede además quitar apartados enteros a cualquier usuario.
 
