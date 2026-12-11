@@ -265,6 +265,7 @@ def init_db():
                             ("users", "is_admin", "INTEGER NOT NULL DEFAULT 0"),
                             ("utilities", "agreement_id", "INTEGER"), ("contracts", "email", "TEXT NOT NULL DEFAULT ''"),
                             ("utilities", "email_sent_at", "TEXT"), ("utilities", "email_error", "TEXT"),
+                            ("utilities", "paid_method", "TEXT NOT NULL DEFAULT ''"),
                             ("users", "max_props", "INTEGER"), ("users", "email", "TEXT NOT NULL DEFAULT ''"),
                             ("users", "activated_at", "TEXT"), ("users", "font_scale", "REAL"),
                             ("users", "must_set_pin", "INTEGER NOT NULL DEFAULT 0"), ("users", "count_from", "TEXT"),
@@ -861,6 +862,8 @@ def annual_report(st, owner, year, utils, invs):
             if u["property_id"] == p["id"]:
                 fp["sf"] += u["amount"]
                 fp["sc"] += u["amount"] if u["paid_on"] else 0
+                if u["paid_on"]:
+                    metodo[u["paid_method"] if u["paid_method"] in metodo else ""] += u["amount"]
         filas.append(fp)
     for u in st["utilities"]:
         if not u["paidOn"] and not u["agreementId"]:
@@ -904,7 +907,7 @@ def annual_report(st, owner, year, utils, invs):
     d.rect(gx, gy - 34, 10, 8, (0.75, 0.79, 0.9)); d.text(gx + 14, gy - 33, "Previsto", 8, color=GRIS)
     d.rect(gx + 80, gy - 34, 10, 8, VERDE); d.text(gx + 94, gy - 33, "Cobrado", 8, color=GRIS)
     # forma de cobro
-    d.text(40, 318, "Cómo se ha cobrado el alquiler", 12, True)
+    d.text(40, 318, "Cómo se ha cobrado (alquiler y suministros)", 12, True)
     tot_m = sum(metodo.values()) or 1
     x = 40
     for k, col, lbl in (("banco", AZUL, "Banco"), ("efectivo", VERDE, "Efectivo"), ("", (0.7, 0.72, 0.76), "Sin indicar")):
@@ -1502,7 +1505,16 @@ class Handler(BaseHTTPRequestHandler):
             if u["agreement_id"] and m in ("POST", "DELETE") and seg[2:] in (["paid"], []):
                 raise ApiError(400, "Esta factura está dentro de un acuerdo de pago: anote los pagos en el acuerdo.")
             if m == "POST" and seg[2:] == ["paid"]:
-                con.execute("UPDATE utilities SET paid_on=? WHERE id=?", (today if data.get("paid", True) else None, uid))
+                if not data.get("paid", True):
+                    con.execute("UPDATE utilities SET paid_on=NULL, paid_method='' WHERE id=?", (uid,))
+                    return None
+                paid_on = day(data, "date") or today
+                if paid_on > today:
+                    raise ApiError(400, "La fecha del cobro no puede ser posterior a hoy.")
+                method = data.get("method") or ""
+                if method not in METHODS + ("",):
+                    raise ApiError(400, "Elija si ha cobrado en efectivo o por banco.")
+                con.execute("UPDATE utilities SET paid_on=?, paid_method=? WHERE id=?", (paid_on, method, uid))
                 return None
             if m == "POST" and seg[2:] == ["email"]:
                 return self.email_utility(con, owner_id, u)
@@ -1799,7 +1811,7 @@ class Handler(BaseHTTPRequestHandler):
         utilities = [] if lv["suministros"] < 1 else [
             {"id": u["id"], "propertyId": u["property_id"], "contractId": u["contract_id"], "kind": u["kind"],
              "label": u["label"], "amount": u["amount"] / 100, "billDate": u["bill_date"], "url": "/factura/" + u["file"], "agreementId": u["agreement_id"],
-             "createdAt": u["created_at"], "sentAt": u["sent_at"], "paidOn": u["paid_on"],
+             "createdAt": u["created_at"], "sentAt": u["sent_at"], "paidOn": u["paid_on"], "paidMethod": u["paid_method"],
              "emailSentAt": u["email_sent_at"], "emailError": u["email_error"]}
             for u in con.execute(
                 "SELECT u.* FROM utilities u JOIN properties p ON p.id=u.property_id "
@@ -2191,14 +2203,15 @@ class Handler(BaseHTTPRequestHandler):
             tot = [sum(i[k] for i in t["sales"]) for k in ("base", "iva", "irpf", "total")]
             filas.append(";".join(["TOTAL", "", "", "", "", "", num(tot[0]), "", num(tot[1]), "", num(tot[2]), num(tot[3]), ""]))
             z.writestr(f"{nombre}/Alquiler (ventas).csv", "\ufeff" + "\r\n".join(filas))
-            filas = ["Fecha;Inmueble;Inquilino;Tipo;Importe;Cobrada;Archivo"]
+            filas = ["Fecha;Inmueble;Inquilino;Tipo;Importe;Cobrada;Forma de cobro;Archivo"]
             for u in t["supplies"]:
                 tipo = {"luz": "Luz", "agua": "Agua"}.get(u["kind"], u["label"] or "Otro")
                 inm = limpio(u["alias"] or u["address"])
                 arch = f"Suministros/{inm}/{u['bill_date']} {limpio(tipo)} {num(u['amount'])} EUR.pdf"
-                filas.append(";".join([u["bill_date"], u["alias"] or u["address"], u["tenant"], tipo, num(u["amount"]), u["paid_on"] or "", arch]))
+                filas.append(";".join([u["bill_date"], u["alias"] or u["address"], u["tenant"], tipo, num(u["amount"]), u["paid_on"] or "",
+                                        {"efectivo": "Efectivo", "banco": "Banco"}.get(u["paid_method"], ""), arch]))
                 self._zip_file(z, f"{nombre}/{arch}", u["file"])
-            filas.append(";".join(["TOTAL", "", "", "", num(sum(u["amount"] for u in t["supplies"])), "", ""]))
+            filas.append(";".join(["TOTAL", "", "", "", num(sum(u["amount"] for u in t["supplies"])), "", "", ""]))
             z.writestr(f"{nombre}/Suministros.csv", "\ufeff" + "\r\n".join(filas))
         data = buf.getvalue()
         self.send_bytes(200, data, "application/zip", [("Cache-Control", "no-store"),

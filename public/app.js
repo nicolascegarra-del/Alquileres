@@ -198,7 +198,10 @@
     return fn().then(function (res) { return load(false).then(function () { if (msg) toast(msg, undo); return res; }); })
       .catch(fail).then(function (res) { S.busy = false; return res; });
   }
-  function facturaPagada(id, paid) { return function () { return api('POST', '/api/utilities/' + id + '/paid', { paid: paid }); }; }
+  function facturaPagada(id, paid, fecha, forma) {
+    return function () { return api('POST', '/api/utilities/' + id + '/paid', { paid: paid, date: fecha || '', method: forma || '' }); };
+  }
+  var FORMAS = { efectivo: 'en efectivo', banco: 'por banco' };
 
   /* ---------- acceso ---------- */
   function vOlvido() {
@@ -313,13 +316,16 @@
       S.ags[k].payments.forEach(function (x) { var ym = ymDe(x.paidOn); if (ym >= r[0] && ym <= r[1]) acu += x.amount; });
     });
     /* Suministros: facturas con fecha dentro del periodo. */
-    var sf = 0, sc = 0, sp = 0, sn = 0, verSum = lv('suministros') >= 1;
+    var sf = 0, sc = 0, sp = 0, sn = 0, se = 0, sb = 0, so = 0, verSum = lv('suministros') >= 1;
     if (verSum) {
       S.data.utilities.forEach(function (u) {
         var ym = ymDe(u.billDate);
         if (ym < r[0] || ym > r[1]) return;
         sn++; sf += u.amount;
-        if (u.paidOn) sc += u.amount; else if (!u.agreementId) sp += u.amount;
+        if (u.paidOn) {
+          sc += u.amount;
+          if (u.paidMethod === 'efectivo') se += u.amount; else if (u.paidMethod === 'banco') sb += u.amount; else so += u.amount;
+        } else if (!u.agreementId) sp += u.amount;
       });
     }
     var pend = Math.max(0, prev - cob), pct = prev ? Math.min(100, Math.round(cob / prev * 100)) : 0;
@@ -341,7 +347,7 @@
       (verSum ? '<section class="summary" aria-label="Suministros"><h2>Suministros</h2>' +
         '<div class="cifras"><div><p class="muted">Cobrado</p><p class="big">' + eur(sc) + '</p></div>' +
         '<div><p class="muted">Pendiente</p><p class="big' + (sp ? ' red' : '') + '">' + eur(sp) + '</p></div></div>' +
-        kv('Facturado (' + sn + (sn === 1 ? ' factura' : ' facturas') + ')', sf) + (sf - sc - sp > 0.004 ? kv('En acuerdos de pago', sf - sc - sp) : '') + '</section>' : '') +
+        kv('Facturado (' + sn + (sn === 1 ? ' factura' : ' facturas') + ')', sf) + kv('Cobrado en efectivo', se) + kv('Cobrado por banco', sb) + (so ? kv('Cobrado sin indicar cómo', so) : '') + (sf - sc - sp > 0.004 ? kv('En acuerdos de pago', sf - sc - sp) : '') + '</section>' : '') +
       '<section class="card"><h2>Informe anual en PDF</h2><p class="muted">Resumen del año con gráficos: lo cobrado de alquileres y suministros, lo pendiente, la deuda, la ocupación y el detalle por inmueble.</p>' +
       '<div class="grid2"><label class="f">Año<select id="inf-year">' + [h.y, h.y - 1].map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select></label>' +
       '<a class="btn primary" id="inf-link" style="align-self:end" download href="/api/report?year=' + h.y + '&cartera=' + encodeURIComponent(S.cartera || '') + '">Descargar el informe</a></div></section>';
@@ -460,14 +466,27 @@
     return h + '<form id="form-cobro" class="stack-lg">' +
       '<label class="f">Importe cobrado (€)<small>Si le ha pagado solo una parte, escriba lo que ha pagado; el resto queda pendiente.</small>' +
       '<input type="number" id="cob-importe" inputmode="decimal" min="0.01" step="0.01" required value="' + (cent(mo.falta) / 100) + '"></label>' +
-      '<div class="f"><span>¿Cuándo lo ha cobrado?</span><div class="seg">' +
+      camposCobro() + '<button class="btn primary" type="submit">Guardar el cobro</button></form>';
+  }
+  /* Fecha y forma del cobro: iguales para alquileres y suministros. */
+  function camposCobro() {
+    return '<div class="f"><span>¿Cuándo lo ha cobrado?</span><div class="seg">' +
       '<button type="button" data-act="cobro-fecha" data-v="hoy" aria-pressed="true">Hoy</button>' +
       '<button type="button" data-act="cobro-fecha" data-v="otra" aria-pressed="false">Otra fecha</button></div>' +
       '<input type="date" id="cob-fecha" max="' + S.data.today + '" value="' + S.data.today + '" hidden></div>' +
       '<div class="f"><span>¿Cómo?</span><div class="seg">' +
       '<button type="button" data-act="cobro-forma" data-v="efectivo" aria-pressed="' + (S.forma === 'efectivo') + '">Efectivo</button>' +
-      '<button type="button" data-act="cobro-forma" data-v="banco" aria-pressed="' + (S.forma === 'banco') + '">Banco</button></div></div>' +
-      '<button class="btn primary" type="submit">Guardar el cobro</button></form>';
+      '<button type="button" data-act="cobro-forma" data-v="banco" aria-pressed="' + (S.forma === 'banco') + '">Banco</button></div></div>';
+  }
+  function vCobroSum(sc) {
+    var u = S.data.utilities.filter(function (x) { return x.id === sc.uid; })[0], h = '<button class="back" data-act="volver">‹ Volver</button>';
+    if (!u) return h + '<p class="msg">Esa factura ya no existe.</p>';
+    var p = prop(u.propertyId), c = contrato(p, u.contractId);
+    h += '<header class="stack"><h1>Cobrar ' + esc(tipo(u).toLowerCase()) + '</h1><p class="muted">' + esc(c ? c.tenant : '') + ' · ' + esc(nom(p)) + '</p></header>' +
+      '<section class="card"><div class="kv"><span>Factura de ' + esc(tipo(u).toLowerCase()) + ' del ' + fechaC(u.billDate) + '</span><b class="r">' + eur(u.amount) + '</b></div>' +
+      '<a class="btn plain" target="_blank" rel="noopener" href="' + u.url + '">Ver el PDF</a></section>';
+    if (u.paidOn) return h + '<p class="msg">Esta factura ya está cobrada.</p>';
+    return h + '<form id="form-cobro-sum" class="stack-lg">' + camposCobro() + '<button class="btn primary" type="submit">Guardar el cobro</button></form>';
   }
 
   /* Factura de alquiler de un mes: emitirla, verla y enviarla. Solo si el inquilino tiene NIF o IVA/retención. */
@@ -747,7 +766,7 @@
           '<div class="btn-row"><a class="btn" target="_blank" rel="noopener" href="' + u.url + '">Ver el PDF</a>' +
           (ac ? '<button class="btn" data-act="acuerdo" data-id="' + p.id + '" data-aid="' + ac.id + '">Ver el acuerdo</button>' : '<span></span>') + '</div></article>';
       }
-      return '<article class="card"><p><span class="pill ' + (u.paidOn ? 'ok' : 'bad') + '">' + (u.paidOn ? 'Cobrada el ' + fecha(u.paidOn) : 'Pendiente de cobro') + '</span> ' +
+      return '<article class="card"><p><span class="pill ' + (u.paidOn ? 'ok' : 'bad') + '">' + (u.paidOn ? 'Cobrada el ' + fecha(u.paidOn) + (FORMAS[u.paidMethod] ? ' ' + FORMAS[u.paidMethod] : '') : 'Pendiente de cobro') + '</span> ' +
         (u.paidOn ? '' : u.emailSentAt ? '<span class="pill ok">Correo enviado el ' + fecha(u.emailSentAt) + '</span>'
           : '<span class="pill ' + (u.sentAt ? 'ok' : 'warn') + '">' + (u.sentAt ? 'Enviada el ' + fecha(u.sentAt) : 'Sin enviar') + '</span>') +
         (!u.paidOn && u.emailError && !u.emailSentAt ? ' <span class="pill bad">Correo no enviado</span>' : '') + '</p>' +
@@ -1092,6 +1111,7 @@
       else if (s && s.name === 'factura-ok') h = vFacturaOk(s);
       else if (s && s.name === 'nuevo-acuerdo') h = vNuevoAcuerdo(s);
       else if (s && s.name === 'cobro') h = vCobro(s);
+      else if (s && s.name === 'cobro-sum') h = vCobroSum(s);
       else if (s && s.name === 'contacto') h = vContacto(s);
       else if (s && s.name === 'fin-contrato') h = vFinContrato(s);
       else if (s && s.name === 'acuerdo') h = vAcuerdo(s);
@@ -1223,8 +1243,11 @@
       run(function () { return api('DELETE', '/api/agreements/' + b.getAttribute('data-aid')).then(function () { S.screen = { name: 'piso', id: id }; }); }, 'Acuerdo anulado.');
     }
     else if (act === 'cobrar') { S.cobroFecha = 'hoy'; go({ name: 'cobro', id: id, cid: cid, ym: ym, from: S.screen }); }
-    else if (act === 'factura-pagada') { run(facturaPagada(id, true), 'Factura anotada como cobrada.', function () { run(facturaPagada(id, false)); }); }
-    else if (act === 'factura-impagada') { run(facturaPagada(id, false), 'Cobro de la factura quitado.', function () { run(facturaPagada(id, true)); }); }
+    else if (act === 'factura-pagada') { S.cobroFecha = 'hoy'; go({ name: 'cobro-sum', uid: id, from: S.screen }); }
+    else if (act === 'factura-impagada') {
+      var uq = S.data.utilities.filter(function (x) { return x.id === id; })[0];
+      run(facturaPagada(id, false), 'Cobro de la factura quitado.', uq && function () { run(facturaPagada(id, true, uq.paidOn, uq.paidMethod)); });
+    }
     else if (act === 'enviada') {
       /* El enlace abre WhatsApp; aquí solo se apunta que se ha enviado. */
       api('POST', '/api/utilities/' + id + '/sent', {}).then(function () { return load(false); }).catch(function () { });
@@ -1433,6 +1456,15 @@
             S.tab = lv('suministros') >= 1 ? 'facturas' : S.tab; S.screen = { name: 'factura-ok', uid: r.id };
           });
       }).then(function () { window.scrollTo(0, 0); if (aviso) toast(aviso); });
+    } else if (f === 'form-cobro-sum') {
+      var ss = S.screen, hecho = false;
+      run(function () {
+        return facturaPagada(ss.uid, true, S.cobroFecha === 'otra' ? v('cob-fecha') : S.data.today, S.forma)().then(function () { hecho = true; S.screen = ss.from; });
+      }).then(function () {
+        if (!hecho) return;
+        window.scrollTo(0, 0);
+        toast('Factura anotada como cobrada ' + FORMAS[S.forma] + '.', function () { run(facturaPagada(ss.uid, false), 'Cobro quitado.'); });
+      });
     } else if (f === 'form-cobro') {
       var sc = S.screen, nuevo = null;
       run(function () {
