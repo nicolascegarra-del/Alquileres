@@ -34,14 +34,20 @@ PWA para que propietarios lleven la cuenta de sus alquileres desde el móvil: pa
 
 ## Pantallas y cobros
 
-- **Pestañas:** Inicio · Pendiente · Suministros · Impuestos · Inmuebles · Cuenta.
-- **Inicio:** solo el resumen de **este mes**, **los últimos 3 meses** o **el año en curso**: total cobrado y pendiente; **alquileres** (cobrado, pendiente, previsto, efectivo y banco, vencido, cuotas de acuerdos) y **suministros** (facturado, cobrado y pendiente). Abajo, la descarga del **informe anual en PDF**.
+- **Pestañas (5, con letra grande):** Inicio · Pendiente · Suministros · Inmuebles · **Más**. Impuestos se abre desde «Más».
+- **Inicio:** **este mes**, **3 meses** o **este año**. Una sola tarjeta: «Este mes ha cobrado X € de Y € previstos» con la barra de progreso y el botón rojo **«Le deben … · Ver quién ›»** (lleva a Pendiente; es la misma cifra que allí) o «Nadie le debe nada». **«Ver el detalle»** despliega alquileres (previsto, cobrado, efectivo, banco, ya vencido, aún no toca, cuotas de acuerdos) y suministros. Abajo, el **informe anual en PDF** y, si no tiene la app instalada, el aviso para instalarla.
+- **Importes:** siempre con punto de miles y coma decimal (1.630 €, 42,35 €); el «€» nunca se separa de la cifra. En los campos se escribe con coma (también se acepta punto).
 - **Informe anual en PDF** (año actual o anterior): indicadores (previsto, cobrado, pendiente, tasa de cobro, suministros, deuda total, ocupación), gráfico de barras mes a mes, cómo se ha cobrado (banco, efectivo), resumen económico del año, facturas emitidas y una tabla por inmueble. No incluye gastos del propietario porque la app no los registra.
 - **Cobrar:** se elige el importe (puede ser **parcial**: lo que falta queda pendiente), la fecha (**hoy** u otra) y la forma (**efectivo** o **banco**). Un mes puede tener varios cobros; en la ficha del inmueble se ven todos y se pueden quitar.
 - **Pendiente** muestra cada mes desde el mismo día de cobro (si paga el día 1, ese día ya aparece para anotarle el cobro).
+- **Ha pagado todo** (en Pendiente, cuando debe más de una cosa): enseña la lista y el total, se elige fecha y forma de pago y se anotan de una vez todos los meses y facturas de suministros que debe. Los acuerdos de pago no se incluyen.
 - **Contactar** (desde Pendiente o desde la ficha): teléfono, WhatsApp y correo con el mensaje de recordatorio, y el detalle de lo que debe.
-- **Ficha del inmueble** (desde Inmuebles): inquilinos, cambio de inquilino, **Finalizar contrato** (con la fecha del último día; lo que deba se conserva), **Asignar un inquilino** si no tiene, IPC, historial de cobros mes a mes, acuerdos, facturas y datos del inmueble.
-- **Tamaño del texto:** botones A− / A+ arriba, o en Cuenta (Pequeño, Normal, Grande, Muy grande). Se guarda en la cuenta del usuario.
+- **Ficha del inmueble** (desde Inmuebles): inquilinos, cambio de inquilino, **Finalizar contrato** (con la fecha del último día; lo que deba se conserva), **Asignar un inquilino** si no tiene, IPC, historial de cobros mes a mes (se ven los 2 últimos meses y los que tienen algo pendiente; el resto con «Ver meses anteriores»), acuerdos, facturas y datos del inmueble.
+- **Añadir un inmueble** va en pasos: 1) el inmueble (nombre y dirección); 2) el inquilino (nombre, teléfono, renta, día de pago y fecha de inicio) y **Guardar**; 3) opcional, «Añadir más datos»: facturas de suministros, correo, fecha de fin, impuestos y subida del IPC. Al cambiar o dar de alta un inquilino, lo opcional va plegado en «Más datos».
+- **Facturas de suministros:** cada una tiene **Enviar al inquilino** (abre WhatsApp, Correo o el PDF como archivo) y **Ha pagado**; «Ver el PDF» y «Borrar la factura» van como enlaces pequeños.
+- **Más:** lista corta (Impuestos, Mi plan, Personas que me ayudan, Tamaño del texto, Datos para las facturas, Cambiar mi clave, Tener la app en el móvil) y cada opción abre su pantalla. Abajo, Cerrar sesión, Borrar mi cuenta y la política de privacidad.
+- **Con el texto «Grande» o «Muy grande»**, los botones que van de dos en dos se ponen uno debajo de otro.
+- **Tamaño del texto:** botones A− / A+ arriba, o en Más → Tamaño del texto (Pequeño, Normal, Grande, Muy grande). Se guarda en la cuenta del usuario.
 - Los cobros de versiones anteriores pasan solos al nuevo sistema, con la forma de pago sin indicar.
 
 ## Alta de un inquilino con fecha pasada

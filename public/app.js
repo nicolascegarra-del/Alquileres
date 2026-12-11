@@ -18,7 +18,7 @@
     { id: 'facturas', mod: 'suministros', show: function () { return can('suministros') || cobraSum(); }, label: 'Suministros', svg: '<svg class="i" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>' },
     { id: 'impuestos', mod: 'pagos', edit: true, taxes: true, label: 'Impuestos', svg: '<svg class="i" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>' },
     { id: 'pisos', mod: 'inmuebles', label: 'Inmuebles', svg: '<svg class="i" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/></svg>' },
-    { id: 'cuenta', label: 'Cuenta', svg: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c1-3.800 4-5.500 7.500-5.500s6.500 1.700 7.500 5.500"/></svg>' }
+    { id: 'cuenta', label: 'Más', svg: '<svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>' }
   ];
   /* Permisos de un usuario autorizado: solo ve los apartados de sus permisos y solo puede hacer lo que permiten. */
   var PERMS = [
@@ -51,7 +51,7 @@
     aplicarTam(fs);
     try { localStorage.setItem('klyp_fs', String(fs)); } catch (e) { /* sin almacenamiento */ }
     if (guardar && S.data) { S.data.user.fontScale = fs; api('PUT', '/api/me/prefs', { fontScale: fs }).catch(function () { }); }
-    if (guardar && S.data && S.tab === 'cuenta' && !S.screen) render(false);
+    if (guardar && S.data && S.tab === 'cuenta') render(false);
   }
   function tamano(paso, guardar) {
     var i = ESCALAS.indexOf(S.fs);
@@ -61,10 +61,12 @@
 
   /* ---------- utilidades ---------- */
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  /* Importe en euros: 1.630 € / 42,35 € (punto de miles siempre, y el «€» nunca se separa de la cifra). */
   function eur(n) {
     n = Math.round(Number(n) * 100) / 100;
-    var dec = Number.isInteger(n) ? 0 : 2;
-    return n.toLocaleString('es-ES', { minimumFractionDigits: dec, maximumFractionDigits: dec }) + ' €';
+    var neg = n < 0, a = Math.abs(n), ent = Math.floor(a + 1e-9), dec = Math.round((a - ent) * 100);
+    var t = String(ent).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (dec ? ',' + (dec < 10 ? '0' : '') + dec : '');
+    return (neg ? '−' : '') + t + '\u00a0€';
   }
   /* Importes en los campos: con coma decimal, como se escribe en España. */
   function numES(n) {
@@ -218,6 +220,26 @@
       (c.email && !c.pending ? '' : '<section class="card peligro"><h2>Borrar el cliente</h2><p>Se borran el cliente y todos sus inmuebles, inquilinos, cobros y facturas. No se puede deshacer.</p>' +
         '<form id="form-borrar-cliente" class="stack"><label class="f">Escriba su nombre para confirmar<input type="text" id="borrar-cli" autocomplete="off"></label>' +
         '<button class="btn danger" type="submit">Borrar para siempre</button></form></section>');
+  }
+
+  /* Formulario en pasos: comprueba lo obligatorio del paso actual antes de avanzar. */
+  function pasoValido(n) {
+    var ok = true;
+    document.querySelectorAll('.paso-f[data-paso="' + n + '"] [required]').forEach(function (el) {
+      if (ok && !el.checkValidity()) { el.reportValidity(); el.focus(); ok = false; }
+    });
+    return ok;
+  }
+  function irPaso(n) {
+    var f = document.getElementById('form-piso'), act = Number(f.getAttribute('data-paso'));
+    if (act === 1 && n > 1 && !pasoValido(1)) return false;  // lo opcional (paso 3) se puede abrir sin haber terminado el 2
+    f.setAttribute('data-paso', n);
+    document.querySelectorAll('.paso-f').forEach(function (d) { d.hidden = Number(d.getAttribute('data-paso')) !== n; });
+    document.getElementById('paso-txt').textContent = PASOS[n];
+    window.scrollTo(0, 0);
+    var first = document.querySelector('.paso-f[data-paso="' + n + '"] input:not([type=hidden])'); if (first && n !== 3) first.focus();
+    pasados();
+    return true;
   }
 
   /* ---------- planes ---------- */
@@ -559,23 +581,29 @@
     var pend = Math.max(0, prev - cob), pct = prev ? Math.min(100, Math.round(cob / prev * 100)) : 0;
     var titulo = S.periodo === '3m' ? 'De ' + mes(r[0]) + ' a ' + mes(r[1]) : S.periodo === 'anio' ? 'Año ' + h.y + ' hasta hoy' : mes(h.ym, true) + ' ' + h.y;
     var kv = function (k, v, cls) { return '<div class="kv"><span>' + k + '</span><b class="r' + (cls ? ' ' + cls : '') + '">' + eur(v) + '</b></div>'; };
+    /* Lo que le deben de verdad (igual que en Pendiente), para el botón «Ver quién». */
+    var deben = 0;
+    if (lv('pagos') >= 1) S.data.properties.forEach(function (p) { p.contracts.forEach(function (c) { deben += debeDe(p, c).t; }); });
+    var cobradoT = cob + sc + acu, previstoT = prev + sf, pctT = previstoT ? Math.min(100, Math.round(cobradoT / previstoT * 100)) : 0;
+    var aun = Math.max(0, pend - venc);
+    var frase = S.periodo === 'mes' ? 'Este mes ha cobrado' : S.periodo === '3m' ? 'En estos 3 meses ha cobrado' : 'Este año ha cobrado';
     return head + avisoPrueba() +
       '<div class="seg seg3">' + [['mes', 'Este mes'], ['3m', '3 meses'], ['anio', 'Este año']].map(function (o) {
         return '<button data-act="periodo" data-v="' + o[0] + '" aria-pressed="' + (S.periodo === o[0]) + '">' + o[1] + '</button>';
       }).join('') + '</div>' +
-      '<section class="summary" aria-label="Total"><p class="muted">' + titulo + '</p>' +
-      '<div class="cifras"><div><p class="muted">Cobrado</p><p class="big">' + eur(cob + sc + acu) + '</p></div>' +
-      '<div><p class="muted">Por cobrar</p><p class="big' + (pend + sp ? ' red' : '') + '">' + eur(pend + sp) + '</p></div></div></section>' +
-      '<section class="summary" aria-label="Alquileres"><h2>Alquileres</h2>' +
-      '<div class="cifras"><div><p class="muted">Cobrado</p><p class="big">' + eur(cob) + '</p></div>' +
-      '<div><p class="muted">Por cobrar</p><p class="big' + (pend ? ' red' : '') + '">' + eur(pend) + '</p></div></div>' +
-      '<div class="bar"><span style="width:' + pct + '%"></span></div>' +
-      kv('Previsto', prev) + kv('Cobrado en efectivo', efe) + kv('Cobrado por banco', ban) + (otro ? kv('Cobrado sin indicar cómo', otro) : '') +
-      (venc ? kv('Le deben (ya vencido)', venc, 'red') : '') + (acu ? kv('Cuotas de acuerdos de pago cobradas', acu) : '') + '</section>' +
-      (verSum ? '<section class="summary" aria-label="Suministros"><h2>Suministros</h2>' +
-        '<div class="cifras"><div><p class="muted">Cobrado</p><p class="big">' + eur(sc) + '</p></div>' +
-        '<div><p class="muted">Por cobrar</p><p class="big' + (sp ? ' red' : '') + '">' + eur(sp) + '</p></div></div>' +
-        kv('Facturado (' + sn + (sn === 1 ? ' factura' : ' facturas') + ')', sf) + kv('Cobrado en efectivo', se) + kv('Cobrado por banco', sb) + (so ? kv('Cobrado sin indicar cómo', so) : '') + (sf - sc - sp > 0.004 ? kv('En acuerdos de pago', sf - sc - sp) : '') + '</section>' : '') +
+      '<section class="summary resumen" aria-label="Resumen"><p class="muted">' + titulo + '</p>' +
+      '<p class="frase">' + frase + '</p><p class="big">' + eur(cobradoT) + '</p>' +
+      (previstoT ? '<p class="muted">de ' + eur(previstoT) + ' previstos</p><div class="bar"><span style="width:' + pctT + '%"></span></div>' : '') +
+      (cent(deben) > 0
+        ? '<button class="owe-btn" data-act="tab" data-tab="pendiente"><span>Le deben <b>' + eur(deben) + '</b></span><span class="ver">Ver quién ›</span></button>'
+        : '<p class="todo-ok">' + ICON.ok + ' Nadie le debe nada</p>') +
+      (aun > 0.004 ? '<p class="muted">Aún no ha llegado el día de cobro de ' + eur(aun) + '.</p>' : '') + '</section>' +
+      '<details class="card detalle"><summary>Ver el detalle</summary><div class="stack">' +
+      '<h2>Alquileres</h2>' + kv('Previsto', prev) + kv('Cobrado', cob) + kv('En efectivo', efe) + kv('Por banco', ban) + (otro ? kv('Sin indicar cómo', otro) : '') +
+      (venc ? kv('Le deben (ya vencido)', venc, 'red') : '') + (aun > 0.004 ? kv('Aún no toca', aun) : '') + (acu ? kv('Cuotas de acuerdos de pago cobradas', acu) : '') +
+      (verSum ? '<h2>Suministros</h2>' + kv('Facturado (' + sn + (sn === 1 ? ' factura' : ' facturas') + ')', sf) + kv('Cobrado', sc) +
+        kv('En efectivo', se) + kv('Por banco', sb) + (so ? kv('Sin indicar cómo', so) : '') + (sp ? kv('Por cobrar', sp, 'red') : '') +
+        (sf - sc - sp > 0.004 ? kv('En acuerdos de pago', sf - sc - sp) : '') : '') + '</div></details>' +
       '<section class="card"><h2>Informe anual en PDF</h2><p class="muted">Resumen del año con gráficos: lo cobrado de alquileres y suministros, lo pendiente, la deuda, la ocupación y el detalle por inmueble.</p>' +
       '<div class="grid2"><label class="f">Año<select id="inf-year">' + [h.y, h.y - 1].map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select></label>' +
       (feat('impuestos') ? '<a class="btn primary" id="inf-link" style="align-self:end" download href="/api/report?year=' + h.y + '&cartera=' + encodeURIComponent(S.cartera || '') + '">Descargar el informe</a>'
@@ -638,8 +666,9 @@
               return '<div class="kv"><span><b>Acuerdo de pago</b> · quedan ' + eur(e.left) + '<br><span class="pill ' + e.k + '">' + e.label + '</span></span>' +
                 '<button class="btn mini" data-act="acuerdo" data-id="' + p.id + '" data-aid="' + a.id + '">Ver</button></div>';
             }).join('') +
-            ((x.d.some(function (mo) { return mo.ym < hoy().ym; }) || x.u.length) && can('acuerdos') ? '<button class="btn" data-act="nuevo-acuerdo" data-id="' + p.id + '" data-cid="' + c.id + '">Hacer un acuerdo de pago</button>' : '') +
-            (can('contactar') ? '<button class="btn primary" data-act="contactar" data-id="' + p.id + '" data-cid="' + c.id + '">Contactar</button>' : '') + '</article>';
+            (can('pagos') && x.d.length + (cobraSum() ? x.u.length : 0) > 1 ? '<button class="btn good" data-act="cobrar-todo" data-id="' + p.id + '" data-cid="' + c.id + '">' + ICON.ok + ' Ha pagado todo</button>' : '') +
+            (can('contactar') ? '<button class="btn primary" data-act="contactar" data-id="' + p.id + '" data-cid="' + c.id + '">Contactar</button>' : '') +
+            ((x.d.some(function (mo) { return mo.ym < hoy().ym; }) || x.u.length) && can('acuerdos') ? '<button class="btn" data-act="nuevo-acuerdo" data-id="' + p.id + '" data-cid="' + c.id + '">Hacer un acuerdo de pago</button>' : '') + '</article>';
         }).join('') + '</section>';
     }
     if (sin.length) {
@@ -647,6 +676,20 @@
         sin.map(function (p) { return fila(p, esc(p.tenant), ''); }).join('') + '</div></section>';
     }
     return h;
+  }
+
+  /* Cobrar de una vez todo lo que debe un inquilino (meses y facturas de suministros). */
+  function vCobrarTodo(sc) {
+    var p = prop(sc.id), c = p && contrato(p, sc.cid), h = '<button class="back" data-act="volver">‹ Volver</button>';
+    if (!c) return h + '<p class="msg">Ese inquilino ya no existe.</p>';
+    var x = debeDe(p, c), us = cobraSum() ? x.u : [], total = suma(x.d, 'falta') + suma(us, 'amount');
+    if (!x.d.length && !us.length) return h + '<p class="msg">' + esc(c.tenant) + ' ya no debe nada.</p>';
+    return h + '<header class="stack"><h1>Ha pagado todo</h1><p class="muted">' + esc(c.tenant) + ' · ' + esc(nom(p)) + '</p></header>' +
+      '<section class="card">' + x.d.map(function (mo) { return '<div class="kv"><span>Alquiler de ' + mes(mo.ym) + '</span><b class="r">' + eur(mo.falta) + '</b></div>'; }).join('') +
+      us.map(function (u) { return '<div class="kv"><span>Factura de ' + esc(tipo(u).toLowerCase()) + ' del ' + fechaC(u.billDate) + '</span><b class="r">' + eur(u.amount) + '</b></div>'; }).join('') +
+      '<div class="kv total"><span><b>Total</b></span><b class="r">' + eur(total) + '</b></div></section>' +
+      (x.ags.length ? '<p class="muted">Los acuerdos de pago no se incluyen: sus cuotas se anotan en cada acuerdo.</p>' : '') +
+      '<form id="form-cobrar-todo" class="stack-lg">' + camposCobro() + '<button class="btn primary" type="submit">Guardar: ha pagado ' + eur(total) + '</button></form>';
   }
 
   /* ---------- contactar ---------- */
@@ -759,7 +802,10 @@
       }).join('') +
       (edit && c ? '<button class="btn" data-act="nuevo-contrato" data-id="' + id + '">Cambiar de inquilino</button>' : '') + '</section>';
     if (pagos && p.months.length) {
-      h += '<section class="card"><h2>Mes a mes</h2>' + p.months.slice().reverse().slice(0, 12).map(function (m2) {
+      var todos = p.months.slice().reverse().slice(0, 12), verTodo = S.verMeses === id;
+      var visibles = verTodo ? todos : todos.filter(function (m2, i) { return i < 2 || (m2.falta > 0 && !m2.agreementId); });
+      var ocultos = todos.length - visibles.length;
+      h += '<section class="card"><h2>Mes a mes</h2>' + visibles.map(function (m2) {
         var s = est(p, m2);
         return '<div class="sub"><div class="kv0"><span><b>' + mes(m2.ym, true) + '</b> · ' + eur(m2.rent) + (m2.days ? ' (' + dias(m2.days) + ')' : '') +
           (m2.custom ? ' (corregido)' : '') + (m2.c !== c ? ' · ' + esc(m2.c.tenant) : '') +
@@ -771,7 +817,10 @@
             return '<div class="kv0 cobro"><span>Cobró ' + eur(x.amount) + ' el ' + fecha(x.paidOn) + (x.method ? ' · ' + x.method : '') + '</span>' +
               (can('pagos') && !m2.agreementId ? '<button class="btn mini plain" data-act="quitar-cobro" data-rid="' + x.id + '">Quitar</button>' : '') + '</div>';
           }).join('') + '</div>';
-      }).join('') + (can('pagos') ? '<button class="btn plain" data-act="importe" data-id="' + id + '">Corregir el importe de un mes</button>' : '') + '</section>';
+      }).join('') +
+        (ocultos ? '<button class="btn plain" data-act="ver-meses" data-id="' + id + '">Ver meses anteriores (' + ocultos + ')</button>'
+          : verTodo && todos.length > 2 ? '<button class="btn plain" data-act="ver-meses" data-id="0">Ver solo los últimos</button>' : '') +
+        (can('pagos') ? '<button class="link-sec" data-act="importe" data-id="' + id + '">Corregir el importe de un mes</button>' : '') + '</section>';
       var conAc = p.contracts.filter(function (k) { return k.agreements.length; }), conDeuda = p.contracts.filter(function (k) {
         return deuda(p).some(function (m3) { return m3.c === k && m3.ym < hoy().ym; }) || sinPagar(id).some(function (u) { return u.contractId === k.id; });
       });
@@ -833,19 +882,29 @@
         return fila(p, esc(p.tenant) + ' · día ' + p.dueDay + (p.alias ? '<br>' + esc(p.address) : ''), p.cur && p.cur.rent != null ? eur(p.cur.rent) : '');
       }).join('') + '</div>';
   }
+  /* Datos del inquilino: lo imprescindible y, plegado, lo opcional. */
   function camposContrato(c, nuevo) {
+    var abierto = c && (c.email || c.endDate || c.ivaPct || c.irpfPct || c.autoInvoice);
+    return camposBasicos(c) + '<details class="card mas"' + (abierto ? ' open' : '') + '><summary><b>Más datos</b> · correo, fecha de fin, IPC… (si quiere)</summary>' +
+      '<div class="stack-lg" style="margin-top:.9rem">' + camposExtra(c, nuevo) + '</div></details>';
+  }
+  function camposBasicos(c, dia) {
     function val(k) { return c && c[k] != null ? ' value="' + esc(c[k]) + '"' : ''; }
     return '<label class="f">Nombre del inquilino<input type="text" id="con-inq" maxlength="80" required' + val('tenant') + '></label>' +
       '<label class="f">Teléfono del inquilino<small>Para llamarle y enviarle las facturas por WhatsApp.</small>' +
       '<input type="tel" id="con-tel" inputmode="tel" maxlength="30"' + val('phone') + '></label>' +
-      '<label class="f">Correo del inquilino<small>Si quiere enviarle las facturas también por correo.</small>' +
-      '<input type="email" id="con-mail" inputmode="email" autocapitalize="none" maxlength="120"' + val('email') + '></label>' +
       '<label class="f">Renta al mes (€)<input type="text" id="con-renta" inputmode="decimal" autocomplete="off" required value="' + (c && c.rent != null ? numES(c.rent) : '') + '"></label>' +
+      (dia ? '<label class="f">Día del mes en que paga<input type="number" id="piso-dia" inputmode="numeric" min="1" max="28" required value="5"></label>' : '') +
       '<label class="f">Fecha en que empieza el contrato<input type="date" id="con-inicio" required value="' + (c ? c.startDate : S.data.today) + '"></label>' +
       (c ? '' : '<fieldset class="card pasados" id="con-pasados" hidden><legend>Los meses anteriores a este ya han vencido. ¿Qué hacemos con ellos?</legend>' +
         '<label class="radio"><input type="radio" name="pasados" value="pendientes" checked><span><b>Generarlos como pendientes de cobro</b><small>Aparecerán en Pendiente hasta que los cobre.</small></span></label>' +
         '<label class="radio"><input type="radio" name="pasados" value="cobrados"><span><b>Generarlos como ya cobrados</b><small>Para un inquilino que está al día.</small></span></label>' +
-        '<label class="radio"><input type="radio" name="pasados" value="no"><span><b>No generarlos</b><small>Se empieza a contar desde este mes.</small></span></label></fieldset>') +
+        '<label class="radio"><input type="radio" name="pasados" value="no"><span><b>No generarlos</b><small>Se empieza a contar desde este mes.</small></span></label></fieldset>');
+  }
+  function camposExtra(c, nuevo) {
+    function val(k) { return c && c[k] != null ? ' value="' + esc(c[k]) + '"' : ''; }
+    return '<label class="f">Correo del inquilino<small>Si quiere enviarle las facturas también por correo.</small>' +
+      '<input type="email" id="con-mail" inputmode="email" autocapitalize="none" maxlength="120"' + val('email') + '></label>' +
       '<label class="f">Fecha en que termina<small>Déjela vacía si todavía no se sabe.</small><input type="date" id="con-fin"' + val('endDate') + '></label>' +
       '<details class="card"' + (c && (c.ivaPct || c.irpfPct || c.autoInvoice) ? ' open' : '') + '><summary><b>Impuestos y factura</b> (locales, oficinas…)</summary><div class="stack-lg" style="margin-top:.8rem">' +
       '<p class="muted">La vivienda no lleva IVA ni retención. Los locales y oficinas suelen llevar IVA del 21 % y, si el inquilino es empresa o autónomo, retención de IRPF del 19 %. Consulte con su asesor.</p>' +
@@ -864,18 +923,34 @@
         '<input type="text" id="con-ipc" inputmode="decimal" maxlength="6"></label>' +
         '<label class="f">¿Desde qué fecha se aplica la subida?<small>La renta sube sola desde la mensualidad de ese mes.</small><input type="date" id="con-ipc-fecha"></label>' : '');
   }
+  var PASOS = { 1: 'Paso 1 de 2: el inmueble', 2: 'Paso 2 de 2: el inquilino', 3: 'Más datos (si quiere)' };
   function vFormPiso(id) {
     var p = id ? prop(id) : null;
     function val(k) { return p ? ' value="' + esc(p[k]) + '"' : ''; }
-    return '<button class="back" data-act="volver">‹ Volver</button><header><h1>' + (p ? 'Cambiar datos' : 'Añadir un inmueble') + '</h1></header>' +
+    var sumCheck = lv('suministros') >= 1 && (feat('suministros') || (p && p.utilities)) ? '<label class="check"><input type="checkbox" id="piso-sum"' + (p && p.utilities ? ' checked' : '') + '>' +
+      '<span><b>Necesito facturas de suministros</b><small>Márquelo si el inquilino paga aparte la luz, el agua u otros gastos y quiere subirle las facturas.</small></span></label>' : '';
+    if (!p) {  // inmueble nuevo: en pasos, con lo opcional al final
+      return '<button class="back" data-act="volver">‹ Volver</button><header class="stack"><h1>Añadir un inmueble</h1><p class="muted" id="paso-txt">' + PASOS[1] + '</p></header>' +
+        '<form id="form-piso" class="stack-lg" novalidate data-paso="1">' +
+        '<div class="paso-f stack-lg" data-paso="1">' +
+        '<label class="f">Nombre<small>Para reconocerlo rápido. Por ejemplo: «Piso de la playa» o «Local de la farmacia».</small><input type="text" id="piso-alias" maxlength="100"></label>' +
+        '<label class="f">Dirección<input type="text" id="piso-dir" maxlength="120" placeholder="Calle, número y piso" required></label>' +
+        '<button class="btn primary" type="button" data-act="paso-ir" data-v="2">Siguiente ›</button></div>' +
+        '<div class="paso-f stack-lg" data-paso="2" hidden>' + camposBasicos(null, true) +
+        '<button class="btn primary" type="submit">Guardar</button>' +
+        '<button class="btn plain" type="button" data-act="paso-ir" data-v="3">Añadir más datos (si quiere)</button>' +
+        '<button class="link-sec" type="button" data-act="paso-ir" data-v="1">‹ Volver al paso 1</button></div>' +
+        '<div class="paso-f stack-lg" data-paso="3" hidden><p class="muted">Todo esto es opcional: puede rellenarlo ahora o más adelante desde la ficha del inmueble.</p>' +
+        sumCheck + camposExtra(null, true) +
+        '<button class="btn primary" type="submit">Guardar</button>' +
+        '<button class="link-sec" type="button" data-act="paso-ir" data-v="2">‹ Volver al paso 2</button></div></form>';
+    }
+    return '<button class="back" data-act="volver">‹ Volver</button><header><h1>Cambiar datos</h1></header>' +
       '<form id="form-piso" class="stack-lg">' +
       '<label class="f">Nombre<small>Para reconocerlo rápido. Por ejemplo: «Piso de la playa, 2º B» o «Local de la farmacia».</small>' +
       '<input type="text" id="piso-alias" maxlength="100"' + val('alias') + '></label>' +
       '<label class="f">Dirección<input type="text" id="piso-dir" maxlength="120" placeholder="Calle, número y piso" required' + val('address') + '></label>' +
-      '<label class="f">Día del mes en que paga<input type="number" id="piso-dia" inputmode="numeric" min="1" max="28" required value="' + (p ? p.dueDay : 5) + '"></label>' +
-      (lv('suministros') >= 1 && (feat('suministros') || (p && p.utilities)) ? '<label class="check"><input type="checkbox" id="piso-sum"' + (p && p.utilities ? ' checked' : '') + '>' +
-        '<span><b>Necesito facturas de suministros</b><small>Márquelo si el inquilino paga aparte la luz, el agua u otros gastos y quiere subirle las facturas.</small></span></label>' : '') +
-      (p ? '' : '<h2>Inquilino</h2>' + camposContrato(null, true)) +
+      '<label class="f">Día del mes en que paga<input type="number" id="piso-dia" inputmode="numeric" min="1" max="28" required value="' + p.dueDay + '"></label>' + sumCheck +
       '<button class="btn primary" type="submit">Guardar</button></form>';
   }
   function vFormContrato(s) {
@@ -914,7 +989,8 @@
   }
 
   /* ---------- impuestos ---------- */
-  function vImpuestos() {
+  function vImpuestos() { return '<button class="back" data-act="tab" data-tab="cuenta">‹ Más</button>' + vImpuestos2(); }
+  function vImpuestos2() {
     if (!feat('impuestos')) return '<header class="stack"><h1>Impuestos</h1></header>' + tarjetaMejora('impuestos');
     var h = hoy(), y = S.taxYear || h.y, q = S.taxQ == null ? Math.floor((h.m - 1) / 3) + 1 : S.taxQ, clave = y + '-' + q + '-' + S.cartera, T = S.taxData;
     S.taxYear = y; S.taxQ = q;
@@ -1009,14 +1085,17 @@
         (!u.paidOn && u.emailError && !u.emailSentAt ? ' <span class="pill bad">Correo no enviado</span>' : '') + '</p>' +
         '<h2>' + esc(tipo(u)) + ' · ' + eur(u.amount) + '</h2><p class="muted">' + esc(nom(p)) + ' · ' + esc(w.c.tenant) + ' · factura del ' + fechaC(u.billDate) + '</p>' +
         (!u.paidOn && u.emailError && !u.emailSentAt ? '<p class="err">' + esc(u.emailError) + '</p>' : '') +
-        (u.paidOn || !cobra ? '' : botonesEnvio(u, !u.sentAt)) +
-        '<div class="btn-row"><a class="btn" target="_blank" rel="noopener" href="' + u.url + '">Ver el PDF</a>' +
-        (cobra ? (u.paidOn ? '<button class="btn plain" data-act="factura-impagada" data-id="' + u.id + '">Quitar el cobro</button>'
-          : '<button class="btn" data-act="factura-pagada" data-id="' + u.id + '">Cobrar</button>') : '<span></span>') + '</div>' +
+        (u.paidOn || !cobra ? '' : S.envio === u.id
+          ? '<div class="envio"><p><b>¿Cómo se la envía?</b></p>' + botonesEnvio(u, true) + '<button class="link-sec" data-act="envio" data-id="0">Cancelar</button></div>'
+          : '<button class="btn' + (u.sentAt || u.emailSentAt ? ' plain' : ' primary') + '" data-act="envio" data-id="' + u.id + '">' + (u.sentAt || u.emailSentAt ? 'Enviarla otra vez' : 'Enviar al inquilino') + '</button>') +
+        (cobra && !u.paidOn ? '<button class="btn good" data-act="factura-pagada" data-id="' + u.id + '">' + ICON.ok + ' Ha pagado</button>' : '') +
+        '<div class="links"><a class="link-sec" target="_blank" rel="noopener" href="' + u.url + '">Ver el PDF</a>' +
+        (cobra && u.paidOn ? '<button class="link-sec" data-act="factura-impagada" data-id="' + u.id + '">Quitar el cobro</button>' : '') +
+        (edit && S.confirm !== 'u' + u.id ? '<button class="link-del" data-act="borrar-factura" data-id="' + u.id + '">Borrar la factura</button>' : '') + '</div>' +
         (edit ? (S.confirm === 'u' + u.id
           ? '<p class="err">¿Seguro que quiere borrar esta factura?</p><div class="btn-row"><button class="btn danger" data-act="borrar-factura-si" data-id="' + u.id + '">Sí, borrarla</button>' +
           '<button class="btn plain" data-act="borrar-no">No, dejarla</button></div>'
-          : '<button class="link-del" data-act="borrar-factura" data-id="' + u.id + '">Borrar la factura</button>') : '') + '</article>';
+          : '') : '') + '</article>';
     }
     var h = '<header class="stack"><h1>Suministros</h1><p class="muted">Facturas de luz, agua y otros gastos que paga el inquilino.</p></header>';
     if (!conSum.length) {
@@ -1248,36 +1327,17 @@
   }
 
   /* ---------- cuenta ---------- */
-  function vCuenta() {
-    var d = S.data, pl = d.plan, h = '<header class="stack"><h1>Mi cuenta</h1><p class="muted">' + esc(d.user.name) +
-      [d.user.email, d.user.phone].filter(Boolean).map(function (x) { return ' · ' + esc(x); }).join('') + '</p></header>';
-    if (d.carteras.length > 1 && !esGestoria()) {
-      h += '<section class="card"><h2>¿Qué alquileres quiere ver?</h2>' + d.carteras.map(function (c) {
-        var on = c.ownerId === d.cartera.ownerId;
-        return '<button class="btn' + (on ? ' primary' : '') + '" data-act="cartera" data-id="' + c.ownerId + '">' +
-          (c.role === 'owner' ? 'Los míos' : 'Los de ' + esc(c.name)) + '</button>';
-      }).join('') + '</section>';
-    }
-    if (esGestoria()) {
-      var pr = d.pro;
-      h += '<section class="card"><h2>' + esc(pr.org) + '</h2>' +
-        '<div class="kv"><span>Plan</span><b class="r">' + esc(pr.plan.name) + '</b></div>' +
-        '<div class="kv"><span>Clientes</span><b class="r">' + pr.clients + '</b></div>' +
-        '<div class="kv"><span>Inmuebles</span><b class="r">' + pr.used + (pr.plan.maxProperties == null ? '' : ' de ' + pr.plan.maxProperties) + '</b></div>' +
-        (pr.trialUntil ? avisoPro() : '<p class="muted">Cuenta activa.</p>') +
-        (pr.contact ? '<p class="muted">Para cambiar de plan o ampliarlo, escriba a ' + esc(pr.contact) + '.</p>' : '') + '</section>';
-    } else if (esPropietario() && d.managedBy) {
-      h += '<section class="card"><h2>Sus alquileres los lleva ' + esc(d.managedBy) + '</h2>' +
-        '<p>' + (d.readOnly ? 'Puede ver sus cobros, lo pendiente y el informe anual. Para cambiar algo, hable con su gestoría.' : 'Puede ver y anotar sus cobros.') + '</p>' +
-        '<p class="muted">Su plan está incluido.</p></section>';
-    } else if (esPropietario()) {
-      h += '<section class="card"><h2>Mi plan: ' + esc(pl.name) + '</h2>' +
+  /* «Más»: lista corta de opciones; cada una abre su pantalla. */
+  function seccionesCuenta() {
+    var d = S.data, pl = d.plan, out = [];
+    var plan = !esGestoria() && esPropietario() && !d.managedBy, h;
+    if (plan) out.push({ id: 'plan', t: 'Mi plan', s: pl.name + (pl.trialUntil ? ' · prueba hasta el ' + fecha(pl.trialUntil) : ''), h: '<section class="card"><h2>Mi plan: ' + esc(pl.name) + '</h2>' +
         '<div class="kv"><span>Inmuebles</span><b class="r">' + d.properties.length + (pl.maxProperties == null ? ' (sin límite)' : ' de ' + pl.maxProperties) + '</b></div>' +
         '<div class="kv"><span>Personas que me ayudan</span><b class="r">' + (d.helpers.length + d.invites.length) + (pl.maxHelpers == null ? ' (sin límite)' : ' de ' + pl.maxHelpers) + '</b></div>' +
         (pl.trialUntil ? '<p class="msg">Está probando gratis el plan ' + esc(pl.name) + ' hasta el ' + fecha(pl.trialUntil) + '. Después pasará al plan ' + esc(pl.ownPlan) + ' sin perder nada.</p>' : '') +
         (d.planRequest ? '<p class="muted">Ha pedido el plan ' + esc(nomPlan(d.planRequest.planId)) + '. Kobro se pondrá en contacto con usted.</p>' : '') +
-        (d.user.isAdmin ? '' : '<button class="btn" data-act="mejorar">Ver los planes</button>') + '</section>' +
-        '<section class="card"><h2>Personas que me ayudan</h2>' +
+        (d.user.isAdmin ? '' : '<button class="btn" data-act="mejorar">Ver los planes</button>') + '</section>' });
+    if (plan && !d.readOnly) out.push({ id: 'ayuda', t: 'Personas que me ayudan', s: (d.helpers.length + d.invites.length) ? (d.helpers.length + d.invites.length) + ' ' + ((d.helpers.length + d.invites.length) === 1 ? 'persona' : 'personas') : 'Un hijo, su gestor…', h: '<section class="card"><h2>Personas que me ayudan</h2>' +
         (d.helpers.length || d.invites.length ? '' : '<p class="muted">Añada a un hijo o a su gestor y elija qué apartados ve cada uno: por ejemplo, uno revisa los pagos y otro sube las facturas. Le llegará un correo para crear su contraseña.</p>') +
         d.helpers.map(function (a) {
           return '<div class="sub"><p><b>' + esc(a.name) + '</b></p><p class="muted">' + esc(resumen(a.perms)) + '</p>' +
@@ -1290,17 +1350,23 @@
             '<div class="btn-row">' + (i.email ? '<button class="btn mini" data-act="reenviar-invitacion" data-code="' + esc(i.code) + '">Reenviar correo</button>' : '<span></span>') +
             '<button class="btn mini plain" data-act="quitar-invitacion" data-code="' + esc(i.code) + '">Anular</button></div></div>';
         }).join('') +
-        '<button class="btn" data-act="ir" data-screen="invitar">+ Añadir una persona</button></section>';
-    } else {
-      h += '<section class="card"><h2>Usuario autorizado de ' + esc(d.cartera.ownerName) + '</h2>' +
-        (PERMS.some(function (x) { return d.cartera.can[x.id]; }) ? '<p>Solo ve los apartados de lo que puede hacer: ' + esc(resumen(d.cartera.can).toLowerCase()) + '.</p>'
-          : '<p class="msg">' + esc(d.cartera.ownerName) + ' todavía no le ha dado permiso para ningún apartado.</p>') +
-        (d.authorized ? '<p class="muted">Su cuenta no tiene alquileres propios. Si quiere llevar los suyos, necesita una suscripción: póngase en contacto con Kobro.</p>' : '') + '</section>';
+        '<button class="btn" data-act="ir" data-screen="invitar">+ Añadir una persona</button></section>' });
+    if (d.carteras.length > 1 && !esGestoria()) {
+      h = '';
+      h += '<section class="card"><h2>¿Qué alquileres quiere ver?</h2>' + d.carteras.map(function (c) {
+        var on = c.ownerId === d.cartera.ownerId;
+        return '<button class="btn' + (on ? ' primary' : '') + '" data-act="cartera" data-id="' + c.ownerId + '">' +
+          (c.role === 'owner' ? 'Los míos' : 'Los de ' + esc(c.name)) + '</button>';
+      }).join('') + '</section>';
+      out.push({ id: 'carteras', t: '¿Qué alquileres quiere ver?', s: d.cartera.role === 'owner' ? 'Los míos' : 'Los de ' + d.cartera.ownerName, h: h });
     }
+    h = '';
     h += '<section class="card"><h2>Tamaño del texto</h2><p class="muted">Se guarda en su cuenta: lo verá igual en todos sus dispositivos.</p>' +
       '<div class="seg seg4">' + ESCALAS.map(function (x, i) {
         return '<button data-act="fs-set" data-v="' + x + '" aria-pressed="' + (S.fs === x) + '" style="font-size:' + (0.8 + i * 0.12) + 'rem">' + NOMBRES_TAM[i] + '</button>';
       }).join('') + '</div></section>';
+    out.push({ id: 'texto', t: 'Tamaño del texto', s: NOMBRES_TAM[Math.max(0, ESCALAS.indexOf(S.fs))], h: h });
+    h = '';
     if (esPropietario() && d.fiscal && !esGestoria() && !d.readOnly) {
       h += '<section class="card"><h2>Datos para las facturas</h2><p class="muted">Aparecen como emisor en las facturas de alquiler. Las facturas se numeran por año: ' + d.today.slice(0, 4) + '-' + esc(d.fiscal.series) + '-0001, 0002…</p>' +
         '<form id="form-fiscal" class="stack">' +
@@ -1321,17 +1387,54 @@
         '<label class="f">Serie de las facturas<small>Una letra o código corto. Normalmente «A».</small><input type="text" id="fis-serie" maxlength="6" autocapitalize="characters" value="' + esc(d.fiscal.series) + '"></label>' +
         '<button class="btn" type="submit">Guardar datos fiscales</button></form></section>';
     }
-    h += '<section class="card"><h2>Cambiar mi clave</h2><form id="form-clave" class="stack">' +
+    if (h) out.push({ id: 'fiscal', t: 'Datos para las facturas', s: d.fiscal && d.fiscal.nif ? d.fiscal.name : 'Solo si hace facturas de alquiler', h: h });
+    out.push({ id: 'clave', t: 'Cambiar mi clave', s: '', h: '<section class="card"><form id="form-clave" class="stack">' +
       '<label class="f">Clave actual<input type="password" id="clave-actual" autocomplete="current-password" required></label>' +
       '<label class="f">Clave nueva<small>Al menos 6 números o letras.</small><input type="password" id="clave-nueva" autocomplete="new-password" required minlength="6"></label>' +
-      '<button class="btn" type="submit">Cambiar la clave</button></form></section>' +
-      (instalada() ? '' : '<section class="card"><h2>Tener la app en el móvil</h2><p>Póngala en la pantalla de su móvil para abrirla con un solo toque.</p>' +
-        '<button class="btn" data-act="ir" data-screen="instalar">Ver cómo hacerlo</button></section>') +
+      '<button class="btn primary" type="submit">Cambiar la clave</button></form></section>' });
+    return out;
+  }
+  function vCuenta() {
+    var d = S.data, h = '<header class="stack"><h1>Más</h1><p class="muted">' + esc(d.user.name) +
+      [d.user.email, d.user.phone].filter(Boolean).map(function (x) { return ' · ' + esc(x); }).join('') + '</p></header>';
+    if (esGestoria()) {
+      var pr = d.pro;
+      h += '<section class="card"><h2>' + esc(pr.org) + '</h2>' +
+        '<div class="kv"><span>Plan</span><b class="r">' + esc(pr.plan.name) + '</b></div>' +
+        '<div class="kv"><span>Clientes</span><b class="r">' + pr.clients + '</b></div>' +
+        '<div class="kv"><span>Inmuebles</span><b class="r">' + pr.used + (pr.plan.maxProperties == null ? '' : ' de ' + pr.plan.maxProperties) + '</b></div>' +
+        (pr.trialUntil ? avisoPro() : '<p class="muted">Cuenta activa.</p>') +
+        (pr.contact ? '<p class="muted">Para cambiar de plan o ampliarlo, escriba a ' + esc(pr.contact) + '.</p>' : '') + '</section>';
+    } else if (esPropietario() && d.managedBy) {
+      h += '<section class="card"><h2>Sus alquileres los lleva ' + esc(d.managedBy) + '</h2>' +
+        '<p>' + (d.readOnly ? 'Puede ver sus cobros, lo pendiente y el informe anual. Para cambiar algo, hable con su gestoría.' : 'Puede ver y anotar sus cobros.') + '</p>' +
+        '<p class="muted">Su plan está incluido.</p></section>';
+    } else if (!esPropietario()) {
+      h += '<section class="card"><h2>Usuario autorizado de ' + esc(d.cartera.ownerName) + '</h2>' +
+        (PERMS.some(function (x) { return d.cartera.can[x.id]; }) ? '<p>Solo ve los apartados de lo que puede hacer: ' + esc(resumen(d.cartera.can).toLowerCase()) + '.</p>'
+          : '<p class="msg">' + esc(d.cartera.ownerName) + ' todavía no le ha dado permiso para ningún apartado.</p>') +
+        (d.authorized ? '<p class="muted">Su cuenta no tiene alquileres propios. Si quiere llevar los suyos, necesita una suscripción: póngase en contacto con Kobro.</p>' : '') + '</section>';
+    }
+    var menu = [];
+    if (TABS.some(function (t) { return t.id === 'impuestos'; }) && lv('pagos') >= 2 && S.data.taxes && !enMisClientes())
+      menu.push('<button class="row menu ico" data-act="tab" data-tab="impuestos"><span class="dot deal">' + TABS.filter(function (t) { return t.id === 'impuestos'; })[0].svg + '</span>' +
+        '<span><span class="t">Impuestos</span><br><span class="s">Resumen por trimestre y ZIP para su asesor</span></span><span class="amt">›</span></button>');
+    seccionesCuenta().forEach(function (x) {
+      menu.push('<button class="row menu" data-act="cuenta-sec" data-v="' + x.id + '"><span><span class="t">' + esc(x.t) + '</span>' +
+        (x.s ? '<br><span class="s">' + esc(x.s) + '</span>' : '') + '</span><span class="amt">›</span></button>');
+    });
+    if (!instalada()) menu.push('<button class="row menu" data-act="ir" data-screen="instalar"><span><span class="t">Tener la app en el móvil</span><br><span class="s">Ábrala con un solo toque</span></span><span class="amt">›</span></button>');
+    h += '<div class="list">' + menu.join('') + '</div>' +
       (d.user.isAdmin ? '<a class="btn" href="/admin">Panel de administración</a>' : '') +
       '<button class="btn plain" data-act="salir">Cerrar sesión</button>' +
-      (d.user.isAdmin ? '' : '<button class="btn danger" data-act="ir" data-screen="borrar-cuenta">Borrar mi cuenta</button>') +
-      '<p class="muted"><a href="/privacidad" target="_blank" rel="noopener">Política de privacidad</a></p>';
+      '<div class="links">' + (d.user.isAdmin ? '' : '<button class="link-del" data-act="ir" data-screen="borrar-cuenta">Borrar mi cuenta</button>') +
+      '<a class="link-sec" href="/privacidad" target="_blank" rel="noopener">Política de privacidad</a></div>';
     return h;
+  }
+  function vCuentaSec(sc) {
+    var x = seccionesCuenta().filter(function (y) { return y.id === sc.sec; })[0];
+    if (!x) return vCuenta();
+    return '<button class="back" data-act="volver">‹ Más</button><header class="stack"><h1>' + esc(x.t) + '</h1></header>' + x.h.replace(/<h2>[^<]*<\/h2>/, '');
   }
   /* Invitación nueva, o cambio de permisos de alguien que ya ayuda (s.uid). */
   function vInvitar(s) {
@@ -1376,16 +1479,19 @@
       else if (s && s.name === 'invitar') h = vInvitar(s);
       else if (s && s.name === 'instalar') h = vInstalar();
       else if (s && s.name === 'mejorar') h = vMejorar(s);
+      else if (s && s.name === 'cobrar-todo') h = vCobrarTodo(s);
+      else if (s && s.name === 'cuenta-sec') h = vCuentaSec(s);
       else if (s && s.name === 'nuevo-cliente') h = vNuevoCliente();
       else if (s && s.name === 'cliente') h = vCliente(s);
       else if (s && s.name === 'borrar-cuenta') h = vBorrarCuenta();
       else h = { inicio: vInicio, pendiente: vPendiente, facturas: vFacturas, impuestos: vImpuestos, pisos: vPisos, cuenta: vCuenta, clientes: vClientes }[S.tab]();
       if (esGestoria() && !mc) h = barraCliente() + h;
       tabsBar.hidden = false; appEl.classList.remove('no-tabs');
-      tabsEl.style.gridTemplateColumns = 'repeat(' + tabs.length + ',1fr)';
-      tabsEl.classList.toggle('many', tabs.length > 5);
-      tabsEl.innerHTML = tabs.map(function (t) {
-        return '<button class="tab" data-act="tab" data-tab="' + t.id + '"' + (t.id === S.tab ? ' aria-current="page"' : '') + '>' + t.svg + t.label + '</button>';
+      var barra = tabs.filter(function (t) { return t.id !== 'impuestos'; }), actual = S.tab === 'impuestos' ? 'cuenta' : S.tab;
+      tabsEl.style.gridTemplateColumns = 'repeat(' + barra.length + ',1fr)';
+      tabsEl.classList.toggle('many', barra.length > 5);
+      tabsEl.innerHTML = barra.map(function (t) {
+        return '<button class="tab" data-act="tab" data-tab="' + t.id + '"' + (t.id === actual ? ' aria-current="page"' : '') + '>' + t.svg + t.label + '</button>';
       }).join('');
     }
     view.innerHTML = h;
@@ -1504,7 +1610,7 @@
       }).then(function () { render(true); }, function (e) { toast(e.message); })
         .then(function () { S.busy = false; });
     }
-    else if (act === 'mail-auto') {
+    else if (act === 'mail-auto') { S.envio = null;
       if (S.busy) return;
       b.disabled = true; b.textContent = 'Enviando…';
       S.busy = true;
@@ -1531,17 +1637,22 @@
       S.confirm = null;
       run(function () { return api('DELETE', '/api/agreements/' + b.getAttribute('data-aid')).then(function () { S.screen = { name: 'piso', id: id }; }); }, 'Acuerdo anulado.');
     }
+    else if (act === 'cuenta-sec') go({ name: 'cuenta-sec', sec: b.getAttribute('data-v') });
+    else if (act === 'paso-ir') irPaso(Number(b.getAttribute('data-v')));
+    else if (act === 'envio') { S.envio = id || null; render(false); }
+    else if (act === 'ver-meses') { S.verMeses = id || null; render(false); }
+    else if (act === 'cobrar-todo') { S.cobroFecha = 'hoy'; go({ name: 'cobrar-todo', id: id, cid: cid, from: S.screen }); }
     else if (act === 'cobrar') { S.cobroFecha = 'hoy'; go({ name: 'cobro', id: id, cid: cid, ym: ym, from: S.screen }); }
     else if (act === 'factura-pagada') { S.cobroFecha = 'hoy'; go({ name: 'cobro-sum', uid: id, from: S.screen }); }
     else if (act === 'factura-impagada') {
       var uq = S.data.utilities.filter(function (x) { return x.id === id; })[0];
       run(facturaPagada(id, false), 'Cobro de la factura quitado.', uq && function () { run(facturaPagada(id, true, uq.paidOn, uq.paidMethod)); });
     }
-    else if (act === 'enviada') {
+    else if (act === 'enviada') { S.envio = null;
       /* El enlace abre WhatsApp; aquí solo se apunta que se ha enviado. */
       api('POST', '/api/utilities/' + id + '/sent', {}).then(function () { return load(false); }).catch(function () { });
     }
-    else if (act === 'compartir-pdf') {
+    else if (act === 'compartir-pdf') { S.envio = null;
       var u = S.data.utilities.filter(function (x) { return x.id === id; })[0], w = waFactura(u);
       fetch(u.url).then(function (r) { return r.blob(); }).then(function (blob) {
         var f = new File([blob], 'factura-' + tipo(u).toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.pdf', { type: 'application/pdf' });
@@ -1718,6 +1829,12 @@
         .catch(function (e) { if (e.code === 'paused') { pausa(e.message); return; } S.err = e.message; S.inactivo = e.code === 'inactive' ? ident : ''; render(false); })
         .then(function () { S.busy = false; });
     } else if (f === 'form-piso') {
+      if (!S.screen.id) {
+        var fp = document.getElementById('form-piso'), pa = Number(fp.getAttribute('data-paso'));
+        if (pa === 1) { irPaso(2); return; }
+        if (!pasoValido(1)) { irPaso(1); return; }
+        if (!pasoValido(2)) { if (pa !== 2) { irPaso(2); pasoValido(2); } return; }
+      }
       var id = S.screen.id, body = id ? {} : datosContrato();
       body.alias = v('piso-alias'); body.address = v('piso-dir'); body.dueDay = v('piso-dia'); body.utilities = document.getElementById('piso-sum') ? document.getElementById('piso-sum').checked : !!(id && prop(id).utilities);
       run(function () {
@@ -1751,6 +1868,16 @@
             S.tab = lv('suministros') >= 1 ? 'facturas' : S.tab; S.screen = { name: 'factura-ok', uid: r.id };
           });
       }).then(function () { window.scrollTo(0, 0); if (aviso) toast(aviso); });
+    } else if (f === 'form-cobrar-todo') {
+      var st = S.screen, pt = prop(st.id), ct = contrato(pt, st.cid), xt = debeDe(pt, ct), fechaT = S.cobroFecha === 'otra' ? v('cob-fecha') : S.data.today, hechoT = false;
+      run(function () {
+        var cadena = Promise.resolve();
+        xt.d.forEach(function (mo) {
+          cadena = cadena.then(function () { return api('POST', '/api/contracts/' + ct.id + '/receipts', { ym: mo.ym, amount: numES(mo.falta), date: fechaT, method: S.forma }); });
+        });
+        if (cobraSum()) xt.u.forEach(function (u) { cadena = cadena.then(facturaPagada(u.id, true, fechaT, S.forma)); });
+        return cadena.then(function () { hechoT = true; S.screen = st.from; });
+      }).then(function () { if (hechoT) { window.scrollTo(0, 0); toast(ct.tenant.split(' ')[0] + ' ya no debe nada. Cobro anotado ' + FORMAS[S.forma] + '.'); } });
     } else if (f === 'form-cobro-sum') {
       var ss = S.screen, hecho = false;
       run(function () {

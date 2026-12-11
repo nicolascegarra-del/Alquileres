@@ -274,3 +274,35 @@ table .btn{border-radius:999px}
 /* Acción peligrosa: discreta, para no pulsarla sin querer */
 .link-del{align-self:center;background:none;border:none;color:var(--bad);font:inherit;font-weight:600;font-size:.95rem;
   text-decoration:underline;text-underline-offset:3px;cursor:pointer;min-height:2.75rem;padding:.3rem .8rem}
+
+/* Inicio: resumen en una tarjeta */
+.resumen{gap:.35rem}
+.resumen .frase{font-weight:700;font-size:1.05rem;margin-top:.3rem}
+.resumen .big{font-size:min(2.6rem, 11vw)}
+.resumen .bar{margin:.4rem 0 .3rem}
+.owe-btn{display:flex;align-items:center;justify-content:space-between;gap:.6rem;width:100%;margin-top:.5rem;min-height:3.4rem;padding:.6rem 1rem;
+  border:none;border-radius:14px;background:var(--bad-bg);color:var(--bad);font:inherit;font-size:1.05rem;cursor:pointer;text-align:left}
+.owe-btn b{font-size:1.3rem;white-space:nowrap}
+.owe-btn .ver{font-weight:700;white-space:nowrap}
+.todo-ok{display:flex;align-items:center;gap:.5rem;margin-top:.5rem;padding:.7rem 1rem;border-radius:14px;background:var(--ok-bg);color:var(--ok);font-weight:700}
+.todo-ok svg{width:1.3rem;height:1.3rem}
+details.detalle > summary,details.mas > summary{font-weight:700;cursor:pointer;min-height:2.4rem;display:flex;align-items:center;gap:.4rem;list-style:none}
+details.detalle > summary::before,details.mas > summary::before{content:"›";display:inline-block;transition:transform .15s;font-size:1.3rem;color:var(--accent)}
+details[open].detalle > summary::before,details[open].mas > summary::before{transform:rotate(90deg)}
+details.detalle > summary::-webkit-details-marker,details.mas > summary::-webkit-details-marker{display:none}
+details.detalle h2{margin-top:.6rem}
+.kv.total{border-top:2px solid var(--line);border-bottom:none;font-size:1.05rem}
+.btn.good svg{width:1.2rem;height:1.2rem}
+/* Enlaces secundarios (no son la acción principal) */
+.link-sec{align-self:center;background:none;border:none;color:var(--accent);font:inherit;font-weight:600;font-size:.95rem;
+  text-decoration:underline;text-underline-offset:3px;cursor:pointer;min-height:2.75rem;padding:.3rem .8rem;display:inline-flex;align-items:center}
+.links{display:flex;flex-wrap:wrap;justify-content:center;gap:0 .6rem}
+.envio{display:flex;flex-direction:column;gap:.5rem;background:var(--accent-soft);border-radius:14px;padding:.8rem}
+/* Menú de «Más» */
+.row.menu{grid-template-columns:minmax(0,1fr) auto;min-height:3.6rem}
+.row.menu.ico{grid-template-columns:2.4rem minmax(0,1fr) auto}
+.row.menu .amt{font-size:1.5rem;color:var(--muted)}
+/* Pestañas: 5 como mucho, con letra más grande */
+.tab{font-size:13px}
+.tab svg{width:24px;height:24px}
+.sub .pill,.kv0 .pill{white-space:normal}
