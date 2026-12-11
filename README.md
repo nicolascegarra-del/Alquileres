@@ -116,6 +116,23 @@ En `/admin`, botón **Ver** del usuario → **Borrar datos**:
 - **Contar desde:** fecha a partir de la cual cuentan los meses (por ejemplo, 1/1/2027). Los meses anteriores no aparecen ni cuentan como deuda.
 - La cuenta, el plan y las personas que le ayudan se mantienen. Para confirmar hay que escribir el correo del usuario. **No se puede deshacer**: haga antes una copia del volumen `/data`.
 
+## Gestorías y administradores de fincas (cuenta Profesional)
+
+- **Alta:** se registran solas en `/app?registro=gestoria` (o desde `/gestorias` y la portada): nombre de la gestoría, persona de contacto, correo, móvil y clave, y aceptan las **condiciones para profesionales** (`/condiciones-profesionales`, con el encargo del tratamiento). Reciben el correo de activación como cualquier usuario.
+- **Prueba:** 30 días con todo. El día 31 la cuenta **se pausa** (no se borra nada): al entrar ven «Cuenta en pausa… hable con el administrador de la app: correo». El correo se pone en `/admin` → «Correo de contacto» (si está vacío, se usa `PRIVACY_EMAIL`).
+- **En `/admin`** cada gestoría aparece con su nombre, número de clientes y estado («Prueba hasta…», «En pausa» o «Activa (paga)»), con los botones **Marcar como pagada** / **Quitar pago** y **+15 días de prueba**. El plan (Profesional o Profesional+) se cambia en el desplegable. Los clientes de una gestoría aparecen como «Cliente de…».
+- **Planes Profesional:** Profesional (29 €/mes o 290 €/año, hasta 50 inmuebles) y Profesional+ (59 €/mes o 590 €/año, hasta 150). El límite es la **suma de inmuebles de todos sus clientes**. Se editan en «Planes y límites» (marcados «Gestorías»). Los propietarios no los ven.
+- **Pantalla «Mis clientes»:** al entrar, la gestoría ve la lista de sus clientes con sus inmuebles y lo que les deben (primero los que tienen deudas), el total y un buscador. Al pulsar un cliente entra en sus alquileres con las pantallas de siempre y una barra arriba «Cliente: … · ‹ Mis clientes».
+- **Añadir un cliente:** nombre y acceso:
+  - **No entra en la app:** la gestoría lo lleva todo; no hace falta correo.
+  - **Puede ver sus alquileres:** le llega un correo para crear su clave; ve cobros, lo pendiente e informes, sin cambiar nada.
+  - **Puede ver y anotar:** igual, pero puede anotar y cambiar datos.
+- **El plan de la gestoría cubre a sus clientes** con todas las funciones («Incluido con Gestoría…»). Si la gestoría está en pausa, sus clientes siguen con su propio plan (Gratis) sin perder nada.
+- **Gestionar un cliente:** cambiar el acceso (si se le quita, deja de poder entrar al momento), reenviar el correo, **dejar de llevarlo** (conserva su cuenta y sus datos, con 30 días del plan Básico; si no tenía correo, hay que ponerlo para que pueda crear su clave) o **borrarlo** (solo si no entra con su propia clave; hay que escribir su nombre).
+- Una gestoría no puede borrar su cuenta mientras tenga clientes que no entran en la app.
+- Textos de correo nuevos (editables en `/admin`): «Cliente dado de alta por una gestoría» y «La gestoría deja de llevar a un cliente».
+- **Pendiente (fases siguientes):** empleados de la gestoría, su nombre y logo en PDF y mensajes, descargas de todos los clientes a la vez, acceso gratis para asesores fiscales y pago automático.
+
 ## Usuarios autorizados y permisos
 
 - **Usuario autorizado:** la persona que entra por una invitación. Trabaja en los alquileres de quien le invitó y **no tiene alquileres propios**; para tenerlos necesita una suscripción, y el superadmin lo cambia en `/admin` con «Pasar a propietario».

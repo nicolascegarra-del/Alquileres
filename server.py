@@ -302,7 +302,9 @@ def init_db():
                             ("plans", "f_suministros", "INTEGER NOT NULL DEFAULT 1"),
                             ("plans", "f_impuestos", "INTEGER NOT NULL DEFAULT 1"),
                             ("plans", "f_facturas", "INTEGER NOT NULL DEFAULT 1"),
-                            ("users", "trial_plan_id", "INTEGER"), ("users", "trial_until", "TEXT")):
+                            ("users", "trial_plan_id", "INTEGER"), ("users", "trial_until", "TEXT"),
+                            ("users", "org_name", "TEXT NOT NULL DEFAULT ''"), ("users", "pro_paid", "INTEGER NOT NULL DEFAULT 0"),
+                            ("plans", "kind", "TEXT NOT NULL DEFAULT 'owner'")):
         if col not in [c["name"] for c in con.execute(f"PRAGMA table_info({table})")]:
             con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
             if (table, col) == ("users", "activated_at"):
@@ -327,6 +329,8 @@ def init_db():
     con.execute("CREATE TABLE IF NOT EXISTS leads(id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, source TEXT NOT NULL DEFAULT '', "
                 "consent_at TEXT NOT NULL, consent_text TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '', token TEXT NOT NULL, "
                 "unsubscribed_at TEXT, sent_count INTEGER NOT NULL DEFAULT 0, last_sent_at TEXT, created_at TEXT NOT NULL)")
+    con.execute("CREATE TABLE IF NOT EXISTS pro_clients(id INTEGER PRIMARY KEY, pro_id INTEGER NOT NULL REFERENCES users(id), "
+                "owner_id INTEGER NOT NULL REFERENCES users(id), access TEXT NOT NULL DEFAULT 'none', created_at TEXT NOT NULL, ended_at TEXT)")
     con.execute("CREATE TABLE IF NOT EXISTS plan_requests(user_id INTEGER PRIMARY KEY REFERENCES users(id), "
                 "plan_id INTEGER NOT NULL REFERENCES plans(id), created_at TEXT NOT NULL)")
     if not con.execute("SELECT 1 FROM plans").fetchone():
@@ -342,6 +346,13 @@ def init_db():
             con.execute("UPDATE plans SET price=?, price_year=?, max_properties=?, max_helpers=?, f_suministros=?, f_impuestos=?, "
                         "f_facturas=? WHERE name=?", (price, year, props, helpers, f_sum, f_imp, f_fac, name))
         con.execute("INSERT INTO settings(key, value) VALUES('plans_v2', ?)", (date.today().isoformat(),))
+    # Planes para gestorías y administradores (una sola vez).
+    if not con.execute("SELECT 1 FROM settings WHERE key='plans_pro_v1'").fetchone():
+        con.executemany("INSERT INTO plans(name, price, price_year, max_properties, max_helpers, sort, f_suministros, f_impuestos, "
+                        "f_facturas, kind) VALUES(?,?,?,?,?,?,1,1,1,'pro')",
+                        [("Profesional", "29 € al mes", "290 € al año", 50, 10, 10),
+                         ("Profesional+", "59 € al mes", "590 € al año", 150, 10, 11)])
+        con.execute("INSERT INTO settings(key, value) VALUES('plans_pro_v1', ?)", (date.today().isoformat(),))
     con.commit()
     con.close()
 
@@ -450,7 +461,7 @@ def levels(perms):
 def is_authorized(con, u):
     """Usuario autorizado: ayuda a uno o más propietarios y no tiene alquileres propios.
     Las cuentas que ya tienen inmuebles propios siguen siendo de propietario."""
-    if u["account_type"] == "owner" or is_admin(u):
+    if u["account_type"] in ("owner", "gestoria") or is_admin(u):
         return False
     if u["account_type"] == "authorized":
         return True
@@ -516,6 +527,19 @@ TEMPLATES = {
         "body": "Hola {nombre},\n\nLe hemos creado una cuenta en Kobro para llevar sus alquileres. "
                 "Pulse este enlace para crear su contraseña y entrar:\n\n{enlace}\n\nEl enlace vale 7 días.\n\nUn saludo,\nKobro",
         "vars": {"nombre": "nombre de pila", "enlace": "enlace para crear la contraseña"}},
+    "alta_gestoria": {
+        "name": "Cliente dado de alta por una gestoría", "channel": "Correo de la app",
+        "subject": "{gestoria} le ha dado de alta en Kobro",
+        "body": "Hola {nombre},\n\n{gestoria} lleva sus alquileres con Kobro y le ha dado acceso para que pueda verlos desde el móvil.\n\n"
+                "Pulse este enlace para crear su contraseña y entrar:\n\n{enlace}\n\nEl enlace vale 7 días.\n\nUn saludo,\nKobro",
+        "vars": {"nombre": "nombre de pila del propietario", "gestoria": "nombre de la gestoría", "enlace": "enlace para crear la contraseña"}},
+    "fin_gestoria": {
+        "name": "La gestoría deja de llevar a un cliente", "channel": "Correo de la app",
+        "subject": "Sus alquileres en Kobro",
+        "body": "Hola {nombre},\n\n{gestoria} ya no lleva sus alquileres en Kobro, pero sus datos siguen siendo suyos y los conserva.\n\n"
+                "Pulse este enlace para crear su contraseña y seguir usándolos (tiene 30 días del plan Básico gratis):\n\n{enlace}\n\n"
+                "El enlace vale 7 días.\n\nUn saludo,\nKobro",
+        "vars": {"nombre": "nombre de pila del propietario", "gestoria": "nombre de la gestoría", "enlace": "enlace para crear la contraseña"}},
     "invitacion_nueva": {
         "name": "Invitación a una persona sin cuenta", "channel": "Correo de la app",
         "subject": "{propietario} le invita a Kobro",
@@ -854,10 +878,51 @@ def owner_plan(con, owner_id):
     if u["max_props"] is not None:
         out["maxProperties"] = u["max_props"]
     out["customLimit"] = u["max_props"] is not None
+    g = pro_of(con, owner_id)
+    if g:  # cliente de una gestoría: le cubre el plan de la gestoría
+        gp = con.execute("SELECT * FROM plans WHERE id=?", (g["plan_id"],)).fetchone()
+        out = dict(plan_json(gp), name="Incluido con " + (g["org_name"] or g["name"]), maxProperties=None, maxHelpers=None,
+                   trialUntil=None, ownPlanId=row["id"], customLimit=False, gestoria=g["org_name"] or g["name"])
     if is_admin(u):
         out.update(name="Administrador (sin límites)", maxProperties=None, maxHelpers=None,
                    features={f: True for f in FEATURES}, customLimit=False, trialUntil=None)
     return out
+
+
+def is_gestoria(u):
+    return u["account_type"] == "gestoria"
+
+
+def pro_active(u):
+    """Una gestoría puede trabajar durante la prueba o si el superadmin ha marcado que paga."""
+    return bool(u["pro_paid"]) or (u["trial_until"] or "") >= date.today().isoformat()
+
+
+def contact_email(con):
+    row = con.execute("SELECT value FROM settings WHERE key='contact_email'").fetchone()
+    return (row["value"] if row else "") or PRIVACY["email"] or SUPPORT_CONTACT
+
+
+def paused_msg(con):
+    c = contact_email(con)
+    return ("Su periodo de prueba de 30 días ha terminado y la cuenta está en pausa. No se ha borrado nada. "
+            "Para seguir usando Kobro, hable con el administrador de la app" + (f": {c}" if c else "") + ".")
+
+
+def pro_of(con, owner_id):
+    """Gestoría activa que lleva a este propietario (su plan le cubre), o None."""
+    g = con.execute("SELECT u.* FROM pro_clients c JOIN users u ON u.id=c.pro_id WHERE c.owner_id=? AND c.ended_at IS NULL "
+                    "ORDER BY c.id DESC LIMIT 1", (owner_id,)).fetchone()
+    return g if g and pro_active(g) else None
+
+
+def pro_link(con, owner_id):
+    return con.execute("SELECT * FROM pro_clients WHERE owner_id=? AND ended_at IS NULL ORDER BY id DESC LIMIT 1", (owner_id,)).fetchone()
+
+
+def pro_usage(con, pro_id):
+    return con.execute("SELECT COUNT(*) FROM properties p JOIN pro_clients c ON c.owner_id=p.owner_id "
+                       "WHERE c.pro_id=? AND c.ended_at IS NULL AND p.archived=0", (pro_id,)).fetchone()[0]
 
 
 def need_feature(con, owner_id, feat):
@@ -1501,7 +1566,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(405, "Método no permitido.")
             if path == "/baja" and self.command == "GET":
                 return self.unsubscribe()
-            if path in ("/privacidad", "/borrar-cuenta"):
+            if path in ("/privacidad", "/borrar-cuenta", "/condiciones-profesionales"):
                 return self.legal_page(path)
             if path.startswith("/factura/"):
                 return self.bill(path)
@@ -1569,6 +1634,8 @@ class Handler(BaseHTTPRequestHandler):
         return {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
 
     def cartera(self, con, user):
+        if is_gestoria(user) and not pro_active(user):
+            raise ApiError(403, paused_msg(con), "paused")
         # Las descargas (enlaces normales) no pueden mandar cabeceras: la cartera va en la dirección.
         raw = (self.headers.get("X-Cartera") or self.query().get("cartera") or "").strip()
         owner_id = int(raw) if raw.isdigit() else user["id"]
@@ -1589,6 +1656,10 @@ class Handler(BaseHTTPRequestHandler):
         else:
             owner_id, role, perms = user["id"], "owner", {k: True for k in PERMS}
             lv = levels(perms)
+            link = pro_link(con, owner_id)
+            if link and link["access"] == "ver":  # su gestoría le deja ver, pero no anotar
+                perms = {k: False for k in PERMS}
+                lv = {"pagos": 1, "acuerdos": 0, "contactar": 0, "suministros": 1, "inmuebles": 1}
         for m in disabled_set(user):  # apartados que el administrador le ha quitado a este usuario
             lv[m] = 0
             if m == "pagos":
@@ -1603,7 +1674,8 @@ class Handler(BaseHTTPRequestHandler):
         data = self.body() if m != "GET" else {}
 
         if r == "plans" and m == "GET":
-            return {"plans": [plan_json(p) for p in con.execute("SELECT * FROM plans ORDER BY sort, id")]}
+            kind = "pro" if self.query().get("kind") == "pro" else "owner"
+            return {"plans": [plan_json(p) for p in con.execute("SELECT * FROM plans WHERE kind=? ORDER BY sort, id", (kind,))]}
         if r == "ipc" and m == "GET":
             return ipc_data(con)
         if r == "leads" and m == "POST":
@@ -1632,6 +1704,10 @@ class Handler(BaseHTTPRequestHandler):
             return None
 
         user = self.current_user(con)
+        if is_gestoria(user) and not pro_active(user) and not (r == "me" and seg[1:] == ["delete"]):
+            raise ApiError(403, paused_msg(con), "paused")
+        if r == "pro":
+            return self.pro_api(con, user, m, seg[1:], data)
         if r == "me" and m == "GET":
             return {"user": user_json(user)}
         if r == "me" and seg[1:] == ["fiscal"] and m == "PUT":
@@ -1946,10 +2022,20 @@ class Handler(BaseHTTPRequestHandler):
             con.execute("DELETE FROM activations WHERE user_id=?", (o["id"],))
             con.execute("DELETE FROM sessions WHERE user_id=?", (o["id"],))
             con.execute("DELETE FROM users WHERE id=?", (o["id"],))
-        plan = con.execute("SELECT id FROM plans ORDER BY sort, id LIMIT 1").fetchone()
+        pro = data.get("kind") == "gestoria"
+        org = text(data, "org", 80)
+        if pro and len(org) < 2:
+            raise ApiError(400, "Escriba el nombre de la gestoría o del despacho.")
+        if pro and data.get("terms") is not True:
+            raise ApiError(400, "Para crear una cuenta de gestoría tiene que aceptar las condiciones para profesionales.")
+        plan = con.execute("SELECT id FROM plans WHERE kind=? ORDER BY sort, id LIMIT 1", ("pro" if pro else "owner",)).fetchone()
         cur = con.execute("INSERT INTO users(name, phone, email, pass_hash, plan_id, created_at) VALUES(?,?,?,?,?,?)",
                           (name, phone, email, hash_pin(pin), plan["id"], date.today().isoformat()))
-        start_trial(con, cur.lastrowid)
+        if pro:  # 30 días con todo; el día 31 la cuenta se pausa hasta que el superadmin la active
+            con.execute("UPDATE users SET account_type='gestoria', org_name=?, trial_plan_id=?, trial_until=? WHERE id=?",
+                        (org, plan["id"], (date.today() + timedelta(days=TRIAL_DAYS)).isoformat(), cur.lastrowid))
+        else:
+            start_trial(con, cur.lastrowid)
         invite = re.sub(r"[^A-Z0-9]", "", str(data.get("invite") or "").upper())[:12]
         con.execute("INSERT INTO activations(user_id, token_hash, expires_at, invite) VALUES(?,?,?,?)",
                     (cur.lastrowid, hashlib.sha256(token.encode()).hexdigest(), int(time.time()) + ACTIVATION_SECONDS, invite))
@@ -2032,6 +2118,9 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(401, "El correo, el móvil o la clave no son correctos.")
         if user["blocked"]:
             raise ApiError(403, "Esta cuenta está desactivada. Póngase en contacto con Kobro.")
+        link = pro_link(con, user["id"])
+        if link and link["access"] == "none":
+            raise ApiError(403, "Su gestoría lleva sus alquileres y ahora mismo no tiene acceso a la app. Pídaselo a su gestoría.")
         if not user["activated_at"]:
             raise ApiError(403, f"Todavía no ha activado su cuenta. Pulse el enlace del correo que le enviamos a {user['email']}.",
                            code="inactive")
@@ -2147,7 +2236,7 @@ class Handler(BaseHTTPRequestHandler):
             for u in con.execute(
                 "SELECT u.* FROM utilities u JOIN properties p ON p.id=u.property_id "
                 "WHERE p.owner_id=? AND p.archived=0 ORDER BY u.id DESC LIMIT 400", (owner_id,))]
-        carteras = ([] if is_authorized(con, user) else [{"ownerId": user["id"], "name": user["name"], "role": "owner"}]) + [
+        carteras = ([] if is_authorized(con, user) or is_gestoria(user) else [{"ownerId": user["id"], "name": user["name"], "role": "owner"}]) + [
             {"ownerId": c["owner_id"], "name": c["name"], "role": "helper"} for c in con.execute(
                 "SELECT m.owner_id, u.name FROM members m JOIN users u ON u.id=m.owner_id WHERE m.user_id=?",
                 (user["id"],))]
@@ -2156,7 +2245,10 @@ class Handler(BaseHTTPRequestHandler):
                            "perms": {k: v for k, v in lv.items() if k != "perms"}, "can": lv["perms"]},
                "authorized": is_authorized(con, user),
                "carteras": carteras, "plan": owner_plan(con, owner_id), "properties": props,
-               "plans": [plan_json(p) for p in con.execute("SELECT * FROM plans ORDER BY sort, id")],
+               "plans": [plan_json(p) for p in con.execute("SELECT * FROM plans WHERE kind='owner' ORDER BY sort, id")],
+               "pro": self.pro_info(con, user) if is_gestoria(user) else None,
+               "readOnly": role == "owner" and bool((lambda l: l and l["access"] == "ver")(pro_link(con, owner_id))),
+               "managedBy": (lambda g: (g["org_name"] or g["name"]) if g else None)(pro_of(con, owner_id)) if role == "owner" else None,
                "planRequest": (lambda r: {"planId": r["plan_id"], "date": r["created_at"]} if r else None)(
                    con.execute("SELECT * FROM plan_requests WHERE user_id=?", (owner_id,)).fetchone()),
                "utilities": utilities, "taxes": not owner["taxes_off"],
@@ -2204,6 +2296,13 @@ class Handler(BaseHTTPRequestHandler):
                         (alias, address, due, utilities, prop["id"]))
             return {"id": prop["id"]}
         plan = owner_plan(con, owner_id)
+        g = pro_of(con, owner_id)
+        if g:
+            gp = con.execute("SELECT * FROM plans WHERE id=?", (g["plan_id"],)).fetchone()
+            if gp["max_properties"] is not None and pro_usage(con, g["id"]) >= gp["max_properties"]:
+                c = contact_email(con)
+                raise ApiError(403, f"El plan {gp['name']} permite {gp['max_properties']} inmuebles entre todos los clientes. "
+                                    "Para ampliarlo, hable con el administrador de la app" + (f": {c}." if c else "."))
         count = con.execute("SELECT COUNT(*) FROM properties WHERE owner_id=? AND archived=0", (owner_id,)).fetchone()[0]
         if plan["maxProperties"] is not None and count >= plan["maxProperties"]:
             n = plan["maxProperties"]
@@ -2757,13 +2856,21 @@ class Handler(BaseHTTPRequestHandler):
                 "mustSetPin": bool(u["must_set_pin"]),
                 "trialUntil": u["trial_until"] if u["trial_until"] and u["trial_until"] >= date.today().isoformat() else None,
                 "planRequest": u["req_plan"], "planRequestDate": u["req_date"],
+                "orgName": u["org_name"], "proPaid": bool(u["pro_paid"]), "proActive": pro_active(u) if is_gestoria(u) else None,
+                "proClients": u["pro_clients"], "managedBy": u["managed_by"],
             } for u in con.execute(
                 "SELECT u.*, (SELECT COUNT(*) FROM properties p WHERE p.owner_id=u.id AND p.archived=0) AS props, "
                 "(SELECT plan_id FROM plan_requests r WHERE r.user_id=u.id) AS req_plan, "
+                "(SELECT COUNT(*) FROM pro_clients c WHERE c.pro_id=u.id AND c.ended_at IS NULL) AS pro_clients, "
+                "(SELECT g.org_name FROM pro_clients c JOIN users g ON g.id=c.pro_id WHERE c.owner_id=u.id AND c.ended_at IS NULL) AS managed_by, "
                 "(SELECT created_at FROM plan_requests r WHERE r.user_id=u.id) AS req_date, "
                 "(SELECT COUNT(*) FROM members m WHERE m.owner_id=u.id) AS helpers FROM users u ORDER BY u.id DESC")]
-            plans = [plan_json(p) for p in con.execute("SELECT * FROM plans ORDER BY sort, id")]
-            return {"users": users, "plans": plans}
+            plans = [dict(plan_json(p), kind=p["kind"]) for p in con.execute("SELECT * FROM plans ORDER BY sort, id")]
+            return {"users": users, "plans": plans, "contactEmail": contact_email(con)}
+        if seg == ["contact"] and m == "PUT":
+            c = text(data, "email", 120)
+            con.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('contact_email', ?)", (c,))
+            return {"contactEmail": contact_email(con)}
         if seg[:1] == ["smtp"]:
             return self.admin_smtp(con, m, seg[1:], data)
         if m == "GET" and seg == ["leads"]:
@@ -2849,6 +2956,14 @@ class Handler(BaseHTTPRequestHandler):
             uid = self.int_seg(seg, 1)
             if not con.execute("SELECT 1 FROM users WHERE id=?", (uid,)).fetchone():
                 raise ApiError(404, "Ese usuario no existe.")
+            if "proPaid" in data:
+                con.execute("UPDATE users SET pro_paid=? WHERE id=?", (1 if data["proPaid"] else 0, uid))
+            if "trialDays" in data:  # alargar la prueba de una gestoría
+                try:
+                    n = int(data["trialDays"])
+                except (TypeError, ValueError):
+                    raise ApiError(400, "Escriba los días.")
+                con.execute("UPDATE users SET trial_until=? WHERE id=?", ((date.today() + timedelta(days=n)).isoformat(), uid))
             if "planId" in data:
                 if not con.execute("SELECT 1 FROM plans WHERE id=?", (data["planId"],)).fetchone():
                     raise ApiError(400, "Ese plan no existe.")
@@ -2962,20 +3077,146 @@ class Handler(BaseHTTPRequestHandler):
                 pass
         return {"properties": 0 if mode == "todo" else len(props), "contracts": 0 if mode == "todo" else len(cids)}
 
+    # ---------- gestorías ----------
+    def pro_info(self, con, user):
+        plan = con.execute("SELECT * FROM plans WHERE id=?", (user["plan_id"],)).fetchone()
+        return {"org": user["org_name"] or user["name"], "plan": plan_json(plan), "paid": bool(user["pro_paid"]),
+                "trialUntil": None if user["pro_paid"] else user["trial_until"], "contact": contact_email(con),
+                "used": pro_usage(con, user["id"]),
+                "clients": con.execute("SELECT COUNT(*) FROM pro_clients WHERE pro_id=? AND ended_at IS NULL", (user["id"],)).fetchone()[0]}
+
+    def pro_client(self, con, user, owner_id):
+        link = con.execute("SELECT * FROM pro_clients WHERE pro_id=? AND owner_id=? AND ended_at IS NULL", (user["id"], owner_id)).fetchone()
+        if not link:
+            raise ApiError(404, "Ese cliente ya no está en su lista.")
+        return link, con.execute("SELECT * FROM users WHERE id=?", (owner_id,)).fetchone()
+
+    def pro_invite(self, con, user, client, email, tid):
+        """Pone el correo al cliente y le envía el enlace para crear su contraseña."""
+        cfg = smtp_config(con)
+        if not smtp_ready(cfg):
+            raise ApiError(503, "Ahora mismo no se pueden enviar correos. Hable con el administrador de la app.")
+        email = (email or "").strip().lower()[:120]
+        if not re.fullmatch(EMAIL_RE, email):
+            raise ApiError(400, "Escriba el correo del cliente: le enviaremos un enlace para crear su contraseña.")
+        other = con.execute("SELECT id FROM users WHERE (email=? OR phone=?) AND id<>?", (email, email, client["id"])).fetchone()
+        if other:
+            raise ApiError(409, "Ya hay una cuenta con ese correo. Pídale a ese propietario que le invite desde su app "
+                                "(Cuenta → Añadir una persona).")
+        con.execute("UPDATE users SET email=?, phone=?, must_set_pin=1 WHERE id=?", (email, email, client["id"]))
+        token = secrets.token_urlsafe(32)
+        subject, body = render(con, tid, {"nombre": client["name"].split()[0], "gestoria": user["org_name"] or user["name"],
+                                          "enlace": f"{self.base_url()}/app?activar={token}"})
+        send_mail(cfg, email, subject, body)
+        con.execute("INSERT OR REPLACE INTO activations(user_id, token_hash, expires_at, invite) VALUES(?,?,?,'')",
+                    (client["id"], hashlib.sha256(token.encode()).hexdigest(), int(time.time()) + INVITE_SECONDS))
+
+    def pro_api(self, con, user, m, seg, data):
+        if not is_gestoria(user):
+            raise ApiError(403, "Solo para cuentas de gestoría.")
+        access_ok = ("none", "ver", "anotar")
+        if seg == ["clients"] and m == "GET":
+            full = {k: True for k in PERMS}
+            lv = dict(levels(full), perms=full)
+            today = date.today()
+            now = today.year * 12 + today.month - 1
+            out = []
+            for link in con.execute("SELECT c.*, u.name, u.email, u.activated_at, u.must_set_pin FROM pro_clients c "
+                                    "JOIN users u ON u.id=c.owner_id WHERE c.pro_id=? AND c.ended_at IS NULL ORDER BY u.name", (user["id"],)):
+                st = self.state(con, user, link["owner_id"], "helper", lv)
+                debe = cobrado = previsto = 0
+                for p in st["properties"]:
+                    for ct in p["contracts"]:
+                        for mo in ct["months"]:
+                            falta = max(0, round(mo["rent"] * 100) - round(mo["paid"] * 100))
+                            if mo["ym"] == now and not mo["agreementId"]:
+                                previsto += round(mo["rent"] * 100)
+                                cobrado += round(mo["paid"] * 100)
+                            if not mo["agreementId"] and falta and (mo["ym"] < now or mo["due"] < today.day):
+                                debe += falta
+                debe += sum(round(u["amount"] * 100) for u in st["utilities"] if not u["paidOn"] and not u["agreementId"])
+                out.append({"id": link["owner_id"], "name": link["name"], "email": link["email"], "access": link["access"],
+                            "pending": bool(link["email"] and link["must_set_pin"]), "properties": len(st["properties"]),
+                            "debt": debe / 100, "paidMonth": cobrado / 100, "expectedMonth": previsto / 100, "since": link["created_at"]})
+            return {"clients": out}
+        if seg == ["clients"] and m == "POST":
+            name = text(data, "name", 60)
+            if len(name) < 2:
+                raise ApiError(400, "Escriba el nombre del cliente.")
+            access = data.get("access") if data.get("access") in access_ok else "none"
+            own = con.execute("SELECT id FROM plans WHERE kind='owner' ORDER BY sort, id LIMIT 1").fetchone()["id"]
+            placeholder = f"cliente-{secrets.token_hex(8)}@sin-acceso"  # no se puede entrar con esta cuenta
+            today = date.today().isoformat()
+            cid = con.execute("INSERT INTO users(name, phone, email, pass_hash, plan_id, created_at, activated_at, account_type) "
+                              "VALUES(?,?,'',?,?,?,?,'owner')", (name, placeholder, hash_pin(secrets.token_urlsafe(24)), own, today, today)).lastrowid
+            con.execute("INSERT INTO members(owner_id, user_id, role, perms2) VALUES(?,?,'gestoria',?)",
+                        (cid, user["id"], json.dumps({k: True for k in PERMS})))
+            con.execute("INSERT INTO pro_clients(pro_id, owner_id, access, created_at) VALUES(?,?,?,?)", (user["id"], cid, access, today))
+            if access != "none":
+                self.pro_invite(con, user, con.execute("SELECT * FROM users WHERE id=?", (cid,)).fetchone(), data.get("email"), "alta_gestoria")
+            return {"id": cid}
+        if len(seg) >= 2 and seg[0] == "clients":
+            owner_id = self.int_seg(seg, 1)
+            link, client = self.pro_client(con, user, owner_id)
+            if m == "PUT" and len(seg) == 2:
+                access = data.get("access")
+                if access not in access_ok:
+                    raise ApiError(400, "Elija qué puede hacer el cliente.")
+                if access != "none" and not client["email"]:
+                    self.pro_invite(con, user, client, data.get("email"), "alta_gestoria")
+                con.execute("UPDATE pro_clients SET access=? WHERE id=?", (access, link["id"]))
+                if access == "none" and client["email"]:
+                    con.execute("DELETE FROM sessions WHERE user_id=?", (owner_id,))  # deja de entrar al momento
+                return None
+            if m == "POST" and seg[2:] == ["resend"]:
+                if not client["email"] or not client["must_set_pin"]:
+                    raise ApiError(400, "Este cliente ya ha creado su contraseña.")
+                self.pro_invite(con, user, client, client["email"], "alta_gestoria")
+                return None
+            if m == "POST" and seg[2:] == ["end"]:
+                # Deja de llevarlo: el cliente conserva su cuenta y sus datos, con 30 días del plan Básico.
+                if not client["email"]:
+                    self.pro_invite(con, user, client, data.get("email"), "fin_gestoria")
+                con.execute("UPDATE pro_clients SET ended_at=? WHERE id=?", (date.today().isoformat(), link["id"]))
+                con.execute("DELETE FROM members WHERE owner_id=? AND user_id=?", (owner_id, user["id"]))
+                start_trial(con, owner_id)
+                return None
+            if m == "DELETE" and len(seg) == 2:
+                if str(data.get("confirm") or "").strip().lower() != client["name"].strip().lower():
+                    raise ApiError(400, f"Para confirmar, escriba exactamente el nombre del cliente: {client['name']}.")
+                if client["email"] and client["activated_at"] and not client["must_set_pin"]:
+                    raise ApiError(400, "Este cliente entra en la app con su clave: sus datos son suyos. "
+                                        "Puede dejar de llevarlo, pero solo él puede borrar su cuenta.")
+                self.purge_user(con, owner_id)
+                return None
+        raise ApiError(404, "No encontrado.")
+
     def delete_account(self, con, user, data):
         """El propio usuario borra su cuenta y todo lo suyo, al momento y sin vuelta atrás."""
         if is_admin(user):
             raise ApiError(400, "Las cuentas de administrador no se pueden borrar desde aquí.")
         if not check_pin(str(data.get("pin") or ""), user["pass_hash"]):
             raise ApiError(400, "La clave no es correcta.")
-        uid = user["id"]
-        self.wipe_user(con, uid, {"mode": "todo", "confirm": (user["email"] or user["phone"]).lower()})
+        if is_gestoria(user) and con.execute("SELECT 1 FROM pro_clients c JOIN users u ON u.id=c.owner_id "
+                                             "WHERE c.pro_id=? AND c.ended_at IS NULL AND u.email=''", (user["id"],)).fetchone():
+            raise ApiError(400, "Antes de borrar su cuenta, dé acceso o borre a los clientes que no entran en la app: "
+                                "si no, se quedarían sin forma de ver sus alquileres.")
+        self.purge_user(con, user["id"])
+        self.set_cookie("", 0)
+        return None
+
+    def purge_user(self, con, uid):
+        """Borra una cuenta y todo lo suyo (con sus PDF)."""
+        u = con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+        self.wipe_user(con, uid, {"mode": "todo", "confirm": (u["email"] or u["phone"]).lower()})
         files = [r["file"] for r in con.execute("SELECT file FROM rent_invoices WHERE owner_id=?", (uid,))]
         con.execute("DELETE FROM rent_invoices WHERE owner_id=?", (uid,))
         for t in ("sessions", "resets", "activations"):
             con.execute(f"DELETE FROM {t} WHERE user_id=?", (uid,))
         con.execute("DELETE FROM members WHERE owner_id=? OR user_id=?", (uid, uid))
         con.execute("DELETE FROM invites WHERE owner_id=?", (uid,))
+        con.execute("DELETE FROM plan_requests WHERE user_id=?", (uid,))
+        con.execute("DELETE FROM pro_clients WHERE pro_id=? OR owner_id=?", (uid, uid))
         con.execute("DELETE FROM users WHERE id=?", (uid,))
         con.commit()
         for f in files:
@@ -2983,8 +3224,6 @@ class Handler(BaseHTTPRequestHandler):
                 os.remove(os.path.join(UPLOADS, f))
             except OSError:
                 pass
-        self.set_cookie("", 0)
-        return None
 
     def admin_templates(self, con, m, seg, data):
         if m == "GET" and not seg:
@@ -3183,7 +3422,41 @@ class Handler(BaseHTTPRequestHandler):
                   "facturas de suministros y facturas de alquiler (también los PDF). No se guarda ninguna copia, salvo en las "
                   "copias de seguridad del servidor, que se sustituyen por otras nuevas con el tiempo.</p>"
                   f"<p>Si no puede entrar en la app, escriba a {mail} desde el correo de su cuenta y la borraremos en un plazo máximo de 30 días.</p>")
-        if path == "/borrar-cuenta":
+        if path == "/condiciones-profesionales":
+            title = "Condiciones para profesionales"
+            body = f"""<h1>Condiciones para gestorías y administradores</h1>
+<p class="muted">Kobro by KLYP · Última actualización: diciembre de 2026</p>
+<p>Estas condiciones se aplican a las cuentas de gestoría o administrador («la gestoría») que usan Kobro para llevar los alquileres de sus clientes propietarios. Las presta {owner}, NIF {nif}, con domicilio en {addr} («Kobro»).</p>
+<h2>1. Prueba y plan</h2>
+<ul>
+<li>La cuenta se puede probar gratis durante 30 días con todas las funciones.</li>
+<li>Pasado ese plazo, la cuenta queda en pausa sin borrar nada hasta que la gestoría contrate un plan escribiendo a {mail}.</li>
+<li>El plan contratado cubre a todos los clientes de la gestoría hasta el número de inmuebles del plan.</li>
+</ul>
+<h2>2. Los datos son de los propietarios</h2>
+<ul>
+<li>Cada propietario es el responsable de los datos de sus alquileres y de sus inquilinos. La gestoría los trata por encargo suyo y declara que tiene un contrato con cada cliente que le permite hacerlo.</li>
+<li>Si la gestoría deja de llevar a un cliente, el cliente conserva su cuenta y todos sus datos.</li>
+</ul>
+<h2>3. Encargo del tratamiento (artículo 28 del Reglamento General de Protección de Datos)</h2>
+<p>Al aceptar estas condiciones, la gestoría encarga a Kobro el tratamiento de los datos personales que introduzca en la app, en nombre de sus clientes. Kobro se compromete a:</p>
+<ul>
+<li>Tratar los datos solo para prestar el servicio de la app y siguiendo las instrucciones de la gestoría, que son las que se dan al usar la app.</li>
+<li>Guardar secreto y exigirlo a las personas que puedan acceder a los datos.</li>
+<li>Aplicar medidas de seguridad adecuadas: conexión cifrada, claves cifradas, copias de seguridad y acceso restringido al servidor.</li>
+<li>Usar solo los proveedores necesarios para prestar el servicio (alojamiento del servidor en la Unión Europea, envío de correos y, si se activa, lectura de facturas con inteligencia artificial), con las mismas obligaciones.</li>
+<li>Ayudar a la gestoría a atender los derechos de los interesados y avisarle sin demora si hay una brecha de seguridad.</li>
+<li>Al terminar el servicio, borrar los datos o dejarlos en manos de cada propietario, según se indica en el punto 2.</li>
+<li>Poner a disposición de la gestoría la información necesaria para demostrar que cumple estas obligaciones.</li>
+</ul>
+<h2>4. Obligaciones de la gestoría</h2>
+<ul>
+<li>Usar la app de acuerdo con la ley y con lo pactado con sus clientes.</li>
+<li>Guardar sus claves y las de su equipo, y avisar a Kobro si cree que alguien ha entrado sin permiso.</li>
+</ul>
+<h2>5. Contacto</h2>
+<p>Para cualquier duda sobre estas condiciones o sobre los datos: {mail}.</p>"""
+        elif path == "/borrar-cuenta":
             title = "Borrar mi cuenta"
             body = (f"<h1>Borrar mi cuenta de Kobro</h1>{borrar}"
                     '<a class="btn primary" href="/app?borrar" style="max-width:340px">Entrar para borrar mi cuenta</a>')
@@ -3206,6 +3479,7 @@ class Handler(BaseHTTPRequestHandler):
 <li>Los correos se envían a través de nuestro proveedor de correo.</li>
 <li>La letra de la app se descarga de Google Fonts.</li>
 <li>Las personas a las que usted invite verán los datos de los apartados que usted les permita.</li>
+<li>Si una gestoría o un administrador lleva sus alquileres en Kobro, ellos ven y gestionan sus datos por encargo suyo. Si dejan de llevarlos, usted conserva su cuenta y sus datos.</li>
 </ul>
 <p>No vendemos ni cedemos sus datos a nadie más.</p>
 <h2>Si nos deja su correo en la web</h2>
@@ -3243,7 +3517,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def static(self, path):
         rel = {"/": "index.html", "/app": "app.html", "/admin": "admin.html", "/calculadora-ipc-alquiler": "calculadora.html",
-               "/plantilla-excel-alquileres": "plantilla.html"}.get(path, path.lstrip("/"))
+               "/plantilla-excel-alquileres": "plantilla.html", "/gestorias": "gestorias.html"}.get(path, path.lstrip("/"))
         root = os.path.realpath(PUBLIC)
         full = os.path.realpath(os.path.join(root, rel))
         if not full.startswith(root + os.sep) or not os.path.isfile(full):

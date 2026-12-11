@@ -257,3 +257,9 @@ label.check{border-radius:14px}
 .brand{gap:.6rem}
 table .btn{border-radius:999px}
 .pill{white-space:nowrap}
+
+/* Gestorías */
+.cli-bar{display:flex;align-items:center;justify-content:space-between;gap:.6rem;background:var(--accent-soft);border-radius:14px;padding:.55rem .6rem .55rem .9rem;font-size:.95rem}
+.cli-bar span{min-width:0;overflow-wrap:anywhere}
+.cli{display:flex;flex-direction:column;gap:.35rem}
+.cli .btn.mini{align-self:flex-end}

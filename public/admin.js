@@ -35,7 +35,13 @@
       '<div class="card"><p class="muted">Inmuebles</p><p class="price">' + D.users.reduce(function (a, u) { return a + u.properties; }, 0) + '</p></div>';
     $('usuarios').innerHTML = us.length ? us.map(function (u) {
       var p = plan(u.planId);
-      var tipo = u.isAdmin ? '' : u.authorized
+      var tipo = u.isAdmin ? '' : u.accountType === 'gestoria'
+        ? '<br><span class="pill deal">Gestoría · ' + esc(u.orgName) + ' · ' + u.proClients + (u.proClients === 1 ? ' cliente' : ' clientes') + '</span> ' +
+          (u.proPaid ? '<span class="pill ok">Activa (paga)</span> <button class="btn plain" data-pro="' + u.id + '" data-v="0">Quitar pago</button>'
+            : (u.proActive ? '<span class="pill warn">Prueba hasta ' + fecha(u.trialUntil) + '</span>' : '<span class="pill bad">En pausa</span>') +
+              ' <button class="btn" data-pro="' + u.id + '" data-v="1">Marcar como pagada</button> <button class="btn plain" data-prueba="' + u.id + '">+15 días de prueba</button>')
+        : u.managedBy ? '<br><span class="pill none">Cliente de ' + esc(u.managedBy) + '</span>'
+        : u.authorized
         ? '<br><span class="pill none">Autorizado' + (u.helps.length ? ' de ' + esc(u.helps.join(', ')) : '') + '</span> <button class="btn plain" data-tipo="' + u.id + '" data-v="owner">Pasar a propietario</button>'
         : (u.helps.length ? '<br><span class="muted">Propietario · también ayuda a ' + esc(u.helps.join(', ')) + '</span>' +
           (u.properties === 0 ? ' <button class="btn plain" data-tipo="' + u.id + '" data-v="authorized">Pasar a autorizado</button>' : '') : '');
@@ -64,7 +70,8 @@
         '<td><button class="btn" data-reset="' + u.id + '">Código de recuperación</button></td></tr>';
     }).join('') : '<tr><td colspan="13" class="muted">' + (D.users.length ? 'Ningún usuario coincide con la búsqueda.' : 'Todavía no se ha dado de alta nadie.') + '</td></tr>';
     $('planes').innerHTML = D.plans.map(function (p) {
-      return '<tr><td><input type="text" id="pl-nombre-' + p.id + '" value="' + esc(p.name) + '" maxlength="30" aria-label="Nombre del plan"></td>' +
+      return '<tr><td><input type="text" id="pl-nombre-' + p.id + '" value="' + esc(p.name) + '" maxlength="30" aria-label="Nombre del plan">' +
+        (p.kind === 'pro' ? '<br><span class="pill deal">Gestorías</span>' : '') + '</td>' +
         '<td><input type="text" id="pl-precio-' + p.id + '" value="' + esc(p.price) + '" maxlength="30" aria-label="Precio al mes"></td>' +
         '<td><input type="text" id="pl-anual-' + p.id + '" value="' + esc(p.priceYear || '') + '" maxlength="30" aria-label="Precio al año"></td>' +
         '<td><input type="number" id="pl-inm-' + p.id + '" value="' + (p.maxProperties == null ? '' : p.maxProperties) + '" min="0" placeholder="Sin límite" aria-label="Máximo de inmuebles"></td>' +
@@ -245,10 +252,14 @@
       .catch(function (e) { toast(e.message); });
   });
 
+  $('contacto-guardar').addEventListener('click', function () {
+    api('PUT', '/api/admin/contact', { email: $('contacto').value }).then(function () { toast('Correo guardado.'); }).catch(function (e) { toast(e.message); });
+  });
+
   function load() {
     return Promise.all([api('GET', '/api/admin/overview'), api('GET', '/api/admin/smtp'), api('GET', '/api/admin/ai'),
       api('GET', '/api/admin/leads'), api('GET', '/api/admin/ipc')]).then(function (r) {
-      D = r[0]; $('panel').hidden = false; render(); renderSmtp(r[1]); renderIa(r[2]); renderLeads(r[3].leads); renderIpc(r[4]);
+      D = r[0]; $('panel').hidden = false; render(); $('contacto').value = D.contactEmail || ''; renderSmtp(r[1]); renderIa(r[2]); renderLeads(r[3].leads); renderIpc(r[4]);
       if (!PL.length) cargaPlantillas().catch(function (e) { toast(e.message); });
       var sel = $('alta-plan'), prev = sel.value;
       sel.innerHTML = D.plans.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('');
@@ -289,6 +300,9 @@
   document.addEventListener('click', function (ev) {
     var b = ev.target.closest('button'); if (!b) return;
     var u = b.getAttribute('data-bloquear'), p = b.getAttribute('data-guardar-plan'), rs = b.getAttribute('data-reset');
+    var pro = b.getAttribute('data-pro'), prueba = b.getAttribute('data-prueba');
+    if (pro) change(api('PUT', '/api/admin/users/' + pro, { proPaid: b.getAttribute('data-v') === '1' }), b.getAttribute('data-v') === '1' ? 'Gestoría activada.' : 'Pago quitado: la gestoría se pausará si no está en prueba.');
+    if (prueba) change(api('PUT', '/api/admin/users/' + prueba, { trialDays: 15 }), 'Prueba alargada 15 días desde hoy.');
     var su = b.getAttribute('data-sum'), ver = b.getAttribute('data-ver'), lim = b.getAttribute('data-limite');
     var act = b.getAttribute('data-activar'), ree = b.getAttribute('data-reenviar');
     var tp = b.getAttribute('data-tipo');

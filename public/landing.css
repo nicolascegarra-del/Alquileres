@@ -132,3 +132,27 @@
   .l-final{background:#1a2130}
 }
 @media (prefers-reduced-motion: reduce){ .l-btn,.l-tool{transition:none} .l-btn:hover,.l-tool:hover{transform:none} }
+
+/* Bloque de gestorías */
+.l-pro{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:2.5rem;align-items:center;background:#18202f;color:#fff;border-radius:28px;padding:3rem}
+.l-pro h2{font-size:clamp(1.7rem, 3.4vw, 2.3rem);margin-bottom:1.2rem}
+.l-kicker-w{color:#93a6ff}
+.l-pro ul{list-style:none;padding:0;margin:0 0 2rem;display:flex;flex-direction:column;gap:.8rem;font-size:1.1rem;color:#d8deea}
+.l-pro li{padding-left:1.8rem;position:relative}
+.l-pro li::before{content:"✓";position:absolute;left:0;color:#7fd29d;font-weight:700}
+.l-pro li b{color:#fff}
+.l-btn-ghost-w{color:#fff;border-color:rgba(255,255,255,.35)}
+.l-pro-mock{background:#f3f5f8;color:#18202f;border-radius:20px;padding:1.2rem;display:flex;flex-direction:column;gap:.55rem;box-shadow:0 30px 60px -25px rgba(0,0,0,.6)}
+.l-pm-t{font-weight:700;font-size:1.2rem;margin-bottom:.2rem}
+.l-pm-r{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:.7rem;background:#fff;border-radius:12px;padding:.7rem .8rem}
+.l-pm-r b{display:block;font-size:.95rem}
+.l-pm-r small{color:#5a6375;font-size:.8rem}
+.l-pm-r em{font-style:normal;font-weight:700;font-size:.78rem;padding:.2rem .6rem;border-radius:99px;white-space:nowrap}
+@media (max-width:860px){ .l-pro{grid-template-columns:minmax(0,1fr);padding:2rem 1.4rem;border-radius:22px} }
+@media (prefers-color-scheme: dark){ .l-pro{background:#0b0f17;border:1px solid var(--line)} }
+/* Preguntas frecuentes */
+.l-faq{max-width:760px}
+.l-faq details{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.3rem;margin-bottom:.8rem}
+.l-faq summary{font-weight:700;font-size:1.1rem;cursor:pointer}
+.l-faq details p{margin-top:.7rem;color:var(--muted)}
+.l-hero .l-pro-mock{justify-self:center;width:min(420px,100%)}
