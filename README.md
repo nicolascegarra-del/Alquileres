@@ -85,7 +85,14 @@ Activada para todos los propietarios; el superadmin puede quitársela a un usuar
 
 ## Administración de usuarios
 
-En el móvil, las tablas de `/admin` se ven como tarjetas (una por usuario o por plan), sin desplazarse hacia los lados.
+`/admin` tiene un menú arriba con cinco apartados (se recuerda en la dirección, por ejemplo `/admin#planes`):
+- **Usuarios:** resumen, «+ Dar de alta un propietario» (se despliega al pulsar), buscador y lista de usuarios. La explicación de las columnas está en «¿Qué significa cada columna?».
+- **Planes:** planes y límites.
+- **Correo y mensajes:** servidor de correo (SMTP) y textos de los mensajes (cada uno plegado: se abre al pulsar su nombre).
+- **Web:** correos captados con la plantilla de Excel e IPC de la calculadora.
+- **Ajustes:** IA para leer facturas y correo de contacto.
+
+En el móvil, las tablas se ven como tarjetas (una por usuario o por plan), sin desplazarse hacia los lados.
 
 En `/admin`, la tabla de usuarios muestra de cada uno: alta, último acceso, inmuebles dados de alta frente a su máximo, ayudantes, plan, si tiene activadas las facturas de suministros y los demás apartados.
 

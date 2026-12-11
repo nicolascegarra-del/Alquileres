@@ -325,3 +325,16 @@ details.detalle h2{margin-top:.6rem}
   .tablewrap td label.mod{margin:.2rem .8rem .2rem 0}
   .tablewrap select,.tablewrap input{width:100%}
 }
+
+/* /admin: menú de apartados */
+.adm-menu{position:sticky;top:0;z-index:4;display:flex;flex-wrap:wrap;gap:.4rem;padding:.6rem 0;background:var(--bg)}
+.adm-menu button{min-height:2.6rem;padding:.3rem 1.1rem;border-radius:999px;border:1.5px solid var(--line);background:var(--surface);color:var(--fg);
+  font:inherit;font-weight:700;font-size:.95rem;cursor:pointer}
+.adm-menu button[aria-current="page"]{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.adm-plegable > summary,.adm-ayuda > summary{font-weight:700;cursor:pointer;color:var(--accent);min-height:2.4rem;display:flex;align-items:center}
+.adm-plegable[open] > summary{margin-bottom:.6rem}
+.adm-ayuda p{margin-top:.4rem}
+@media (max-width:760px){ .adm-menu button{padding:.3rem .9rem} }
+.plantilla-d > summary{display:flex;justify-content:space-between;align-items:center;gap:.8rem;cursor:pointer;list-style:none;min-height:2.6rem}
+.plantilla-d > summary::-webkit-details-marker{display:none}
+.plantilla-d[open] > summary{margin-bottom:.8rem;padding-bottom:.6rem;border-bottom:1px solid var(--line)}

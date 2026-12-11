@@ -138,9 +138,9 @@
   function rellena(t) { return String(t || '').replace(/\{(\w+)\}/g, function (m, k) { return EJEMPLO.hasOwnProperty(k) ? EJEMPLO[k] : m; }); }
   function renderPlantillas() {
     $('plantillas').innerHTML = PL.map(function (t) {
-      return '<form class="card stack plantilla" data-tpl="' + t.id + '" style="max-width:760px">' +
-        '<div class="topbar"><h3>' + esc(t.name) + '</h3>' + (t.custom ? '<span class="pill warn">Personalizado</span>' : '<span class="pill none">Original</span>') + '</div>' +
-        '<p class="muted">' + esc(t.channel) + '</p>' +
+      return '<details class="card plantilla-d" style="max-width:760px"' + (ABIERTA === t.id ? ' open' : '') + ' data-tpl-d="' + t.id + '"><summary><span><b>' + esc(t.name) + '</b><br><span class="muted">' + esc(t.channel) + '</span></span>' +
+        (t.custom ? '<span class="pill warn">Personalizado</span>' : '<span class="pill none">Original</span>') + '</summary>' +
+        '<form class="stack plantilla" data-tpl="' + t.id + '">' +
         (t.hasSubject ? '<label class="f">Asunto<input type="text" name="subject" maxlength="300" value="' + esc(t.subject) + '"></label>' : '') +
         '<label class="f">Texto<textarea name="body" rows="' + Math.min(12, Math.max(4, t.body.split('\n').length + 2)) + '">' + esc(t.body) + '</textarea></label>' +
         (Object.keys(t.vars).length ? '<div class="vars">' + Object.keys(t.vars).map(function (k) {
@@ -149,9 +149,15 @@
           return '<li><b>{' + k + '}</b>: ' + esc(t.vars[k]) + '</li>'; }).join('') + '</ul></details>' : '') +
         '<div class="msg previa"><b>Vista previa con datos de ejemplo:</b><br>' + vista(t.hasSubject ? t.subject : null, t.body) + '</div>' +
         '<div class="btn-row"><button class="btn primary" type="submit">Guardar</button>' +
-        (t.custom ? '<button class="btn plain" type="button" data-restaurar="' + t.id + '">Restaurar el original</button>' : '<span></span>') + '</div></form>';
+        (t.custom ? '<button class="btn plain" type="button" data-restaurar="' + t.id + '">Restaurar el original</button>' : '<span></span>') + '</div></form></details>';
     }).join('');
   }
+  /* Recordar qué texto estaba abierto al guardar (se vuelve a pintar la lista). */
+  var ABIERTA = null;
+  document.addEventListener('toggle', function (ev) {
+    var d = ev.target; if (!d.getAttribute || !d.getAttribute('data-tpl-d')) return;
+    if (d.open) ABIERTA = d.getAttribute('data-tpl-d'); else if (ABIERTA === d.getAttribute('data-tpl-d')) ABIERTA = null;
+  }, true);
   function vista(subject, body) {
     return (subject != null ? '<b>Asunto:</b> ' + esc(rellena(subject)) + '<br><br>' : '') + esc(rellena(body)).replace(/\n/g, '<br>');
   }
@@ -367,4 +373,21 @@
     if (pendienteEtiquetar) return;
     pendienteEtiquetar = setTimeout(function () { pendienteEtiquetar = null; etiquetar(); }, 30);
   }).observe(document.body, { childList: true, subtree: true });
+
+  /* Menú de apartados: solo se ve lo del apartado elegido. Se recuerda en la dirección (#planes…). */
+  var SECS = ['usuarios', 'planes', 'correo', 'web', 'ajustes'];
+  function verSec(sec) {
+    if (SECS.indexOf(sec) < 0) sec = 'usuarios';
+    document.querySelectorAll('#panel [data-sec]').forEach(function (el) {
+      if (el.tagName === 'BUTTON') el.setAttribute('aria-current', el.getAttribute('data-sec') === sec ? 'page' : 'false');
+      else el.hidden = el.getAttribute('data-sec') !== sec;
+    });
+    if (location.hash.slice(1) !== sec) history.replaceState(null, '', '#' + sec);
+  }
+  document.querySelector('.adm-menu').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button[data-sec]'); if (!b) return;
+    verSec(b.getAttribute('data-sec')); window.scrollTo(0, 0);
+  });
+  window.addEventListener('hashchange', function () { verSec(location.hash.slice(1)); });
+  verSec(location.hash.slice(1));
 })();

@@ -23,12 +23,16 @@
     <button class="btn primary" type="submit">Entrar</button>
   </form>
   <div id="panel" class="stack-lg" hidden>
-    <p class="err" id="aviso-smtp" hidden>Falta configurar el correo (SMTP), más abajo. Sin él no se envían los correos de activación y nadie puede crear una cuenta nueva.</p>
-    <section class="stats" id="stats"></section>
-    <section class="stack">
+    <p class="err" id="aviso-smtp" hidden>Falta configurar el correo (SMTP), en «Correo y mensajes». Sin él no se envían los correos de activación y nadie puede crear una cuenta nueva.</p>
+    <nav class="adm-menu" aria-label="Apartados de la administración">
+      <button data-sec="usuarios">Usuarios</button><button data-sec="planes">Planes</button>
+      <button data-sec="correo">Correo y mensajes</button><button data-sec="web">Web</button><button data-sec="ajustes">Ajustes</button>
+    </nav>
+    <section class="stats" id="stats" data-sec="usuarios"></section>
+    <section class="stack" data-sec="usuarios">
       <h2>Usuarios</h2>
-      <form id="alta" class="card stack" style="max-width:640px">
-        <h3>Dar de alta un propietario</h3>
+      <details class="card adm-plegable" style="max-width:640px"><summary>+ Dar de alta un propietario</summary>
+      <form id="alta" class="stack">
         <p class="muted">Le llegará un correo con un enlace para crear su contraseña y entrar.</p>
         <div class="grid2">
           <label class="f">Nombre<input type="text" id="alta-nombre" maxlength="60" required></label>
@@ -36,9 +40,9 @@
         </div>
         <label class="f" style="max-width:300px">Plan<select id="alta-plan"></select></label>
         <button class="btn primary" type="submit" style="max-width:300px">Dar de alta y enviar correo</button>
-      </form>
-      <p class="muted">«Inmuebles» muestra los que tiene dados de alta y su máximo; pulse «Ver» para ver cuáles son y ponerle un límite propio.
-        Los <b>usuarios autorizados</b> (los que entran por una invitación) no tienen alquileres propios; «Pasar a propietario» se lo permite (por ejemplo, al contratar una suscripción). «Impuestos» (facturas en bloque y ZIP para el asesor) está activada para todos; «Desactivar» se la quita a ese usuario. «Suministros» y «Otros apartados» quitan a ese usuario la pestaña y sus funciones, tanto en sus alquileres como en los de quien le haya invitado.</p>
+      </form></details>
+      <details class="adm-ayuda"><summary>¿Qué significa cada columna?</summary><p class="muted">«Inmuebles» muestra los que tiene dados de alta y su máximo; pulse «Ver» para ver cuáles son y ponerle un límite propio.
+        Los <b>usuarios autorizados</b> (los que entran por una invitación) no tienen alquileres propios; «Pasar a propietario» se lo permite (por ejemplo, al contratar una suscripción). «Impuestos» (facturas en bloque y ZIP para el asesor) está activada para todos; «Desactivar» se la quita a ese usuario. «Suministros» y «Otros apartados» quitan a ese usuario la pestaña y sus funciones, tanto en sus alquileres como en los de quien le haya invitado.</p></details>
       <label class="f" style="max-width:360px">Buscar por nombre o móvil<input type="text" id="buscar" autocomplete="off"></label>
       <div class="card" id="reset-box" hidden>
         <h3>Código de recuperación para <span id="reset-nombre"></span></h3>
@@ -51,14 +55,14 @@
         <tbody id="usuarios"></tbody>
       </table></div>
     </section>
-    <section class="stack">
+    <section class="stack" data-sec="ajustes">
       <h2>Correo de contacto</h2>
       <p class="muted">Se muestra a las gestorías cuando termina su prueba de 30 días y la cuenta se pausa («hable con el administrador de la app en…») y para pedir más inmuebles.
         Si lo deja vacío, se usa el de la política de privacidad (<code>PRIVACY_EMAIL</code>).</p>
       <div class="grid2" style="max-width:640px"><label class="f">Correo<input type="email" id="contacto" autocomplete="off"></label>
         <button class="btn primary" id="contacto-guardar" style="align-self:end">Guardar</button></div>
     </section>
-    <section class="stack">
+    <section class="stack" data-sec="planes">
       <h2>Planes y límites</h2>
       <p class="muted">Deje un límite vacío para que no tenga tope. Los cambios se aplican al momento a todos los usuarios de ese plan. Al registrarse, cada usuario prueba gratis 30 días el plan «Básico». Los administradores no tienen límites.</p>
       <div class="tablewrap"><table>
@@ -66,7 +70,7 @@
         <tbody id="planes"></tbody>
       </table></div>
     </section>
-    <section class="stack">
+    <section class="stack" data-sec="correo">
       <h2>Correo de la app (SMTP)</h2>
       <p class="muted">Se usa para enviar el correo de activación a cada usuario que se registra y las facturas de suministros a los inquilinos. Sirve el SMTP de su proveedor de correo.
         Gmail: servidor <b>smtp.gmail.com</b>, puerto <b>587</b>, STARTTLS, y como contraseña una «contraseña de aplicación» de su cuenta de Google (no la normal).</p>
@@ -97,13 +101,13 @@
         <button class="btn" type="submit">Enviar prueba</button>
       </form>
     </section>
-    <section class="stack">
+    <section class="stack" data-sec="correo">
       <h2>Textos de los mensajes</h2>
       <p class="muted">Todos los textos que envía la app, por WhatsApp o por correo. Las palabras entre llaves, como <b>{nombre}</b>, se cambian por los datos de cada caso:
         pulse una variable para añadirla donde esté escribiendo. Si deja un mensaje como estaba, se usa el original.</p>
       <div id="plantillas" class="stack"></div>
     </section>
-    <section class="stack">
+    <section class="stack" data-sec="web">
       <h2>Correos captados en la web</h2>
       <p class="muted">Personas que han pedido la plantilla de Excel en <a href="/plantilla-excel-alquileres" target="_blank">/plantilla-excel-alquileres</a> o en la calculadora del IPC, aceptando recibir publicidad.
         A las que se han dado de baja no les puede escribir. El texto del correo se cambia en «Textos de los mensajes».</p>
@@ -114,7 +118,7 @@
         <tbody id="leads"></tbody>
       </table></div>
     </section>
-    <section class="stack">
+    <section class="stack" data-sec="web">
       <h2>IPC para la calculadora</h2>
       <p class="muted">La calculadora pública usa la variación anual del IPC que el servidor descarga solo del INE cada 12 horas. Si un dato falta o no coincide con el del INE, corríjalo aquí (deje el porcentaje vacío para volver al del INE).</p>
       <p id="ipc-estado" class="muted"></p>
@@ -128,7 +132,7 @@
         <tbody id="ipc"></tbody>
       </table></div>
     </section>
-    <section class="stack">
+    <section class="stack" data-sec="ajustes">
       <h2>IA para leer facturas</h2>
       <p class="muted">Al subir una factura de suministros, la IA lee el PDF y rellena el tipo, el importe, la fecha y el inmueble; el usuario los revisa antes de guardar.
         Cada lectura la cobra el proveedor (céntimos). La clave API se saca en la web del proveedor: <b>Gemini</b> en Google AI Studio (la suscripción Gemini Pro no incluye la API),
