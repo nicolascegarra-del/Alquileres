@@ -405,7 +405,10 @@ def day(data, key, required=None):
 
 def money(data, key, msg):
     try:
-        v = round(float(str(data.get(key)).replace(",", ".")) * 100)
+        t = str(data.get(key)).strip().replace(" ", "").replace("€", "")
+        if "," in t:  # formato español: 1.234,56
+            t = t.replace(".", "").replace(",", ".")
+        v = round(float(t) * 100)
     except (TypeError, ValueError):
         raise ApiError(400, msg)
     if not 0 < v <= 100_000_000:

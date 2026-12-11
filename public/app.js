@@ -46,7 +46,7 @@
 
   /* ---------- tamaño del texto (se guarda por usuario) ---------- */
   var ESCALAS = [0.875, 1, 1.15, 1.3], NOMBRES_TAM = ['Pequeño', 'Normal', 'Grande', 'Muy grande'];
-  function aplicarTam(fs) { S.fs = fs; document.documentElement.style.fontSize = (16 * fs) + 'px'; }
+  function aplicarTam(fs) { S.fs = fs; document.documentElement.style.fontSize = (16 * fs) + 'px'; document.documentElement.classList.toggle('fs-big', fs >= 1.15); }
   function fijarTam(fs, guardar) {
     aplicarTam(fs);
     try { localStorage.setItem('klyp_fs', String(fs)); } catch (e) { /* sin almacenamiento */ }
@@ -66,6 +66,13 @@
     var dec = Number.isInteger(n) ? 0 : 2;
     return n.toLocaleString('es-ES', { minimumFractionDigits: dec, maximumFractionDigits: dec }) + ' €';
   }
+  /* Importes en los campos: con coma decimal, como se escribe en España. */
+  function numES(n) {
+    if (n == null || n === '') return '';
+    if (typeof n === 'string') return n;
+    return String(Math.round(n * 100) / 100).replace('.', ',');
+  }
+  function leerNum(t) { var n = parseFloat(String(t == null ? '' : t).replace(/\s/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return isNaN(n) ? 0 : n; }
   function dias(n) { return n + (n === 1 ? ' día' : ' días'); }
   function nMeses(n) { return n + (n === 1 ? ' mes' : ' meses'); }
   function hoy() { var a = S.data.today.split('-').map(Number); return { y: a[0], m: a[1], d: a[2], ym: a[0] * 12 + a[1] - 1 }; }
@@ -552,27 +559,27 @@
     var pend = Math.max(0, prev - cob), pct = prev ? Math.min(100, Math.round(cob / prev * 100)) : 0;
     var titulo = S.periodo === '3m' ? 'De ' + mes(r[0]) + ' a ' + mes(r[1]) : S.periodo === 'anio' ? 'Año ' + h.y + ' hasta hoy' : mes(h.ym, true) + ' ' + h.y;
     var kv = function (k, v, cls) { return '<div class="kv"><span>' + k + '</span><b class="r' + (cls ? ' ' + cls : '') + '">' + eur(v) + '</b></div>'; };
-    return head + avisoPrueba() + avisoInstalar() +
-      '<div class="seg seg3">' + [['mes', 'Este mes'], ['3m', 'Últimos 3 meses'], ['anio', 'Año en curso']].map(function (o) {
+    return head + avisoPrueba() +
+      '<div class="seg seg3">' + [['mes', 'Este mes'], ['3m', '3 meses'], ['anio', 'Este año']].map(function (o) {
         return '<button data-act="periodo" data-v="' + o[0] + '" aria-pressed="' + (S.periodo === o[0]) + '">' + o[1] + '</button>';
       }).join('') + '</div>' +
       '<section class="summary" aria-label="Total"><p class="muted">' + titulo + '</p>' +
-      '<div class="cifras"><div><p class="muted">Total cobrado</p><p class="big">' + eur(cob + sc + acu) + '</p></div>' +
-      '<div><p class="muted">Pendiente</p><p class="big' + (pend + sp ? ' red' : '') + '">' + eur(pend + sp) + '</p></div></div></section>' +
+      '<div class="cifras"><div><p class="muted">Cobrado</p><p class="big">' + eur(cob + sc + acu) + '</p></div>' +
+      '<div><p class="muted">Por cobrar</p><p class="big' + (pend + sp ? ' red' : '') + '">' + eur(pend + sp) + '</p></div></div></section>' +
       '<section class="summary" aria-label="Alquileres"><h2>Alquileres</h2>' +
       '<div class="cifras"><div><p class="muted">Cobrado</p><p class="big">' + eur(cob) + '</p></div>' +
-      '<div><p class="muted">Pendiente</p><p class="big' + (pend ? ' red' : '') + '">' + eur(pend) + '</p></div></div>' +
+      '<div><p class="muted">Por cobrar</p><p class="big' + (pend ? ' red' : '') + '">' + eur(pend) + '</p></div></div>' +
       '<div class="bar"><span style="width:' + pct + '%"></span></div>' +
       kv('Previsto', prev) + kv('Cobrado en efectivo', efe) + kv('Cobrado por banco', ban) + (otro ? kv('Cobrado sin indicar cómo', otro) : '') +
-      (venc ? kv('De lo pendiente, ya vencido', venc, 'red') : '') + (acu ? kv('Cuotas de acuerdos de pago cobradas', acu) : '') + '</section>' +
+      (venc ? kv('Le deben (ya vencido)', venc, 'red') : '') + (acu ? kv('Cuotas de acuerdos de pago cobradas', acu) : '') + '</section>' +
       (verSum ? '<section class="summary" aria-label="Suministros"><h2>Suministros</h2>' +
         '<div class="cifras"><div><p class="muted">Cobrado</p><p class="big">' + eur(sc) + '</p></div>' +
-        '<div><p class="muted">Pendiente</p><p class="big' + (sp ? ' red' : '') + '">' + eur(sp) + '</p></div></div>' +
+        '<div><p class="muted">Por cobrar</p><p class="big' + (sp ? ' red' : '') + '">' + eur(sp) + '</p></div></div>' +
         kv('Facturado (' + sn + (sn === 1 ? ' factura' : ' facturas') + ')', sf) + kv('Cobrado en efectivo', se) + kv('Cobrado por banco', sb) + (so ? kv('Cobrado sin indicar cómo', so) : '') + (sf - sc - sp > 0.004 ? kv('En acuerdos de pago', sf - sc - sp) : '') + '</section>' : '') +
       '<section class="card"><h2>Informe anual en PDF</h2><p class="muted">Resumen del año con gráficos: lo cobrado de alquileres y suministros, lo pendiente, la deuda, la ocupación y el detalle por inmueble.</p>' +
       '<div class="grid2"><label class="f">Año<select id="inf-year">' + [h.y, h.y - 1].map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select></label>' +
       (feat('impuestos') ? '<a class="btn primary" id="inf-link" style="align-self:end" download href="/api/report?year=' + h.y + '&cartera=' + encodeURIComponent(S.cartera || '') + '">Descargar el informe</a>'
-        : '<button class="btn primary" style="align-self:end" data-act="mejorar" data-v="impuestos">Descargar el informe</button>') + '</div></section>';
+        : '<button class="btn primary" style="align-self:end" data-act="mejorar" data-v="impuestos">Descargar el informe</button>') + '</div></section>' + avisoInstalar();
   }
   function filaAcuerdo(a) {
     var e = estAc(a);
@@ -687,7 +694,7 @@
     if (mo.falta <= 0) return h + '<p class="msg">Este mes ya está cobrado del todo.</p>';
     return h + '<form id="form-cobro" class="stack-lg">' +
       '<label class="f">Importe cobrado (€)<small>Si le ha pagado solo una parte, escriba lo que ha pagado; el resto queda pendiente.</small>' +
-      '<input type="number" id="cob-importe" inputmode="decimal" min="0.01" step="0.01" required value="' + (cent(mo.falta) / 100) + '"></label>' +
+      '<input type="text" id="cob-importe" inputmode="decimal" autocomplete="off" required value="' + numES(cent(mo.falta) / 100) + '"></label>' +
       camposCobro() + '<button class="btn primary" type="submit">Guardar el cobro</button></form>';
   }
   /* Fecha y forma del cobro: iguales para alquileres y suministros. */
@@ -833,7 +840,7 @@
       '<input type="tel" id="con-tel" inputmode="tel" maxlength="30"' + val('phone') + '></label>' +
       '<label class="f">Correo del inquilino<small>Si quiere enviarle las facturas también por correo.</small>' +
       '<input type="email" id="con-mail" inputmode="email" autocapitalize="none" maxlength="120"' + val('email') + '></label>' +
-      '<label class="f">Renta al mes (€)<input type="number" id="con-renta" inputmode="decimal" min="1" step="0.01" required' + val('rent') + '></label>' +
+      '<label class="f">Renta al mes (€)<input type="text" id="con-renta" inputmode="decimal" autocomplete="off" required value="' + (c && c.rent != null ? numES(c.rent) : '') + '"></label>' +
       '<label class="f">Fecha en que empieza el contrato<input type="date" id="con-inicio" required value="' + (c ? c.startDate : S.data.today) + '"></label>' +
       (c ? '' : '<fieldset class="card pasados" id="con-pasados" hidden><legend>Los meses anteriores a este ya han vencido. ¿Qué hacemos con ellos?</legend>' +
         '<label class="radio"><input type="radio" name="pasados" value="pendientes" checked><span><b>Generarlos como pendientes de cobro</b><small>Aparecerán en Pendiente hasta que los cobre.</small></span></label>' +
@@ -1009,7 +1016,7 @@
         (edit ? (S.confirm === 'u' + u.id
           ? '<p class="err">¿Seguro que quiere borrar esta factura?</p><div class="btn-row"><button class="btn danger" data-act="borrar-factura-si" data-id="' + u.id + '">Sí, borrarla</button>' +
           '<button class="btn plain" data-act="borrar-no">No, dejarla</button></div>'
-          : '<button class="btn plain" data-act="borrar-factura" data-id="' + u.id + '">Borrar la factura</button>') : '') + '</article>';
+          : '<button class="link-del" data-act="borrar-factura" data-id="' + u.id + '">Borrar la factura</button>') : '') + '</article>';
     }
     var h = '<header class="stack"><h1>Suministros</h1><p class="muted">Facturas de luz, agua y otros gastos que paga el inquilino.</p></header>';
     if (!conSum.length) {
@@ -1072,7 +1079,7 @@
         return '<option value="' + o[0] + '"' + (c.kind === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
       }).join('') + '</select></label>' +
       '<label class="f" id="fac-otro-caja"' + (c.kind === 'otro' ? '' : ' hidden') + '>Escriba de qué es<small>Por ejemplo: gas, comunidad, basuras.</small><input type="text" id="fac-otro" maxlength="40" value="' + esc(c.label || '') + '"></label>' +
-      '<label class="f">Importe total (€)<input type="number" id="fac-importe" inputmode="decimal" min="0.01" step="0.01" required value="' + (c.amount || '') + '"></label>' +
+      '<label class="f">Importe total (€)<input type="text" id="fac-importe" inputmode="decimal" autocomplete="off" required value="' + numES(c.amount || '') + '"></label>' +
       '<label class="f">Fecha de la factura<small>Se le apunta al inquilino que estaba en el inmueble ese día.</small>' +
       '<input type="date" id="fac-fecha" required value="' + (c.billDate || S.data.today) + '"></label>' +
       (S.data.mailReady ? '<label class="check"><input type="checkbox" id="fac-mail"' + (c.mail === false ? '' : ' checked') + '><span><b>Enviarla por correo al inquilino al guardar</b>' +
@@ -1148,10 +1155,10 @@
       (actual ? ' La renta de ' + mes(h.ym) + ' (' + eur(actual.falta) + ') no entra: se cobra aparte, como siempre.' : '') + '</p></section>' +
       '<form id="form-acuerdo" class="stack-lg">' +
       '<label class="f">Deuda que se paga con el acuerdo (€)<small>Normalmente lo que debe. Puede cambiarlo si han acordado otra cantidad.</small>' +
-      '<input type="number" id="ac-total" inputmode="decimal" min="0.01" step="0.01" required value="' + (cent(total) / 100) + '"></label>' +
+      '<input type="text" id="ac-total" inputmode="decimal" autocomplete="off" required value="' + numES(cent(total) / 100) + '"></label>' +
       '<label class="f">¿Cuánto pagará al mes en total? (€)<small>' + (vive(c, h.ym + 1) || vive(c, h.ym)
         ? 'Incluida la renta. Lo que pase de la renta va a la deuda.' : esc(c.tenant.split(' ')[0]) + ' ya no vive aquí: todo lo que pague va a la deuda.') + '</small>' +
-      '<input type="number" id="ac-mensual" inputmode="decimal" min="0.01" step="0.01" required></label>' +
+      '<input type="text" id="ac-mensual" inputmode="decimal" autocomplete="off" required></label>' +
       '<label class="f">¿Desde qué mes?<select id="ac-inicio"><option value="' + h.ym + '">' + mes(h.ym, true) + ' (este mes)</option>' +
       '<option value="' + (h.ym + 1) + '">' + mes(h.ym + 1, true) + ' (el que viene)</option></select></label>' +
       '<p class="msg" id="ac-prev">Escriba cuánto pagará al mes y aquí verá cuánto va a la deuda y cuándo termina.</p>' +
@@ -1162,7 +1169,7 @@
   function previa() {
     var el = document.getElementById('ac-prev'); if (!el || !S.screen) return;
     var c = contrato(prop(S.screen.id), S.screen.cid), start = Number(document.getElementById('ac-inicio').value);
-    var total = cent(Number(document.getElementById('ac-total').value)), mensual = cent(Number(document.getElementById('ac-mensual').value));
+    var total = cent(leerNum(document.getElementById('ac-total').value)), mensual = cent(leerNum(document.getElementById('ac-mensual').value));
     var renta = cent(rentaEn(c, start)), extra = mensual - renta;
     if (!total || !mensual) { el.textContent = 'Escriba cuánto pagará al mes y aquí verá cuánto va a la deuda y cuándo termina.'; return; }
     if (extra <= 0) { el.textContent = 'Tiene que ser más que la renta (' + eur(renta / 100) + ') para que la deuda vaya bajando.'; return; }
@@ -1192,7 +1199,7 @@
     if (edit && !e.done) {
       h += '<form id="form-abono" class="card stack"><h2>Anotar un pago del acuerdo</h2>' +
         '<label class="f">Cantidad (€)<small>Solo la parte de la deuda. La renta del mes se anota aparte, en Pagos.</small>' +
-        '<input type="number" id="ab-importe" inputmode="decimal" min="0.01" step="0.01" required value="' + (cent(e.thisMonth || Math.min(a.extra, e.left)) / 100) + '"></label>' +
+        '<input type="text" id="ab-importe" inputmode="decimal" autocomplete="off" required value="' + numES(cent(e.thisMonth || Math.min(a.extra, e.left)) / 100) + '"></label>' +
         '<label class="f">Fecha<input type="date" id="ab-fecha" required value="' + S.data.today + '"></label>' +
         '<button class="btn good" type="submit">' + ICON.ok + ' Ha pagado</button></form>';
     }
@@ -1236,7 +1243,7 @@
         return '<option value="' + mo.c.id + ':' + mo.ym + '">' + mes(mo.ym, true) + ' · ' + esc(mo.c.tenant) + ' · ' + eur(mo.rent) + (mo.days ? ' (' + dias(mo.days) + ')' : '') + '</option>';
       }).join('') + '</select></label>' +
       '<label class="f">Importe nuevo (€)<small>Déjelo vacío para volver al importe que calcula la app.</small>' +
-      '<input type="number" id="imp-importe" inputmode="decimal" min="0.01" step="0.01"></label>' +
+      '<input type="text" id="imp-importe" inputmode="decimal" autocomplete="off"></label>' +
       '<button class="btn primary" type="submit">Guardar</button></form>';
   }
 
@@ -1582,7 +1589,7 @@
   }
   function totalContrato() {
     var el = document.getElementById('con-total'); if (!el) return;
-    var base = cent(Number(document.getElementById('con-renta').value || 0)), iva = Number(document.getElementById('con-iva').value), irpf = Number(document.getElementById('con-irpf').value);
+    var base = cent(leerNum(document.getElementById('con-renta').value)), iva = Number(document.getElementById('con-iva').value), irpf = Number(document.getElementById('con-irpf').value);
     var vi = Math.round(base * iva / 100), vr = Math.round(base * irpf / 100);
     el.hidden = !(iva || irpf) || !base;
     el.innerHTML = 'Cada mes: base ' + eur(base / 100) + (iva ? ' + IVA ' + eur(vi / 100) : '') + (irpf ? ' − retención ' + eur(vr / 100) : '') +
