@@ -297,7 +297,12 @@ def init_db():
                             ("users", "fiscal_province", "TEXT NOT NULL DEFAULT ''"),
                             ("users", "fiscal_phone", "TEXT NOT NULL DEFAULT ''"),
                             ("users", "fiscal_email", "TEXT NOT NULL DEFAULT ''"),
-                            ("users", "fiscal_iban", "TEXT NOT NULL DEFAULT ''")):
+                            ("users", "fiscal_iban", "TEXT NOT NULL DEFAULT ''"),
+                            ("plans", "price_year", "TEXT NOT NULL DEFAULT ''"),
+                            ("plans", "f_suministros", "INTEGER NOT NULL DEFAULT 1"),
+                            ("plans", "f_impuestos", "INTEGER NOT NULL DEFAULT 1"),
+                            ("plans", "f_facturas", "INTEGER NOT NULL DEFAULT 1"),
+                            ("users", "trial_plan_id", "INTEGER"), ("users", "trial_until", "TEXT")):
         if col not in [c["name"] for c in con.execute(f"PRAGMA table_info({table})")]:
             con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
             if (table, col) == ("users", "activated_at"):
@@ -319,10 +324,21 @@ def init_db():
     con.execute("INSERT INTO rent_receipts(contract_id, ym, paid_on, amount, method, created_at) "
                 "SELECT contract_id, ym, paid_on, amount, '', paid_on FROM rent_payments")
     con.execute("DELETE FROM rent_payments")
+    con.execute("CREATE TABLE IF NOT EXISTS plan_requests(user_id INTEGER PRIMARY KEY REFERENCES users(id), "
+                "plan_id INTEGER NOT NULL REFERENCES plans(id), created_at TEXT NOT NULL)")
     if not con.execute("SELECT 1 FROM plans").fetchone():
         con.executemany(
             "INSERT INTO plans(name, price, max_properties, max_helpers, sort) VALUES(?,?,?,?,?)",
             [("Gratis", "0 €", 1, 0, 1), ("Básico", "4,99 € al mes", 5, 1, 2), ("Pro", "9,99 € al mes", None, 5, 3)])
+    # Planes de la propuesta A (una sola vez: después el administrador los cambia en /admin).
+    if not con.execute("SELECT 1 FROM settings WHERE key='plans_v2'").fetchone():
+        for name, price, year, props, helpers, f_sum, f_imp, f_fac in (
+                ("Gratis", "0 €", "", 1, 1, 0, 0, 0),
+                ("Básico", "3,99 € al mes", "39 € al año", 5, 3, 1, 1, 0),
+                ("Pro", "7,99 € al mes", "79 € al año", None, 10, 1, 1, 1)):
+            con.execute("UPDATE plans SET price=?, price_year=?, max_properties=?, max_helpers=?, f_suministros=?, f_impuestos=?, "
+                        "f_facturas=? WHERE name=?", (price, year, props, helpers, f_sum, f_imp, f_fac, name))
+        con.execute("INSERT INTO settings(key, value) VALUES('plans_v2', ?)", (date.today().isoformat(),))
     con.commit()
     con.close()
 
@@ -581,14 +597,54 @@ def send_mail(cfg, to, subject, body, attachment=None, filename="factura.pdf"):
         raise ApiError(502, "No se ha podido enviar el correo: " + (str(e) or e.__class__.__name__)[:200])
 
 
+FEATURES = ("suministros", "impuestos", "facturas")
+TRIAL_DAYS = 30
+# Qué plan incluye cada cosa, para decirlo en el aviso de «Mejore su plan».
+FEATURE_TEXT = {"suministros": "Las facturas de luz, agua y otros suministros",
+                "impuestos": "El apartado Impuestos y el informe anual",
+                "facturas": "Las facturas de alquiler"}
+
+
+def trial_plan(con):
+    """Plan que se prueba gratis al registrarse: el Básico o, si no existe, el segundo plan."""
+    row = con.execute("SELECT id FROM plans WHERE name='Básico'").fetchone() or \
+        con.execute("SELECT id FROM plans ORDER BY sort, id LIMIT 1 OFFSET 1").fetchone()
+    return row["id"] if row else None
+
+
+def start_trial(con, uid):
+    pid = trial_plan(con)
+    if pid:
+        con.execute("UPDATE users SET trial_plan_id=?, trial_until=? WHERE id=?",
+                    (pid, (date.today() + timedelta(days=TRIAL_DAYS)).isoformat(), uid))
+
+
 def owner_plan(con, owner_id):
-    """Plan de un usuario con su límite de inmuebles efectivo: el propio, si el administrador le ha puesto uno, o el del plan."""
-    row = con.execute("SELECT p.*, u.max_props FROM plans p JOIN users u ON u.plan_id=p.id WHERE u.id=?", (owner_id,)).fetchone()
+    """Plan efectivo de un propietario: el suyo o el de prueba si está en los días de prueba y es mejor,
+    con su límite de inmuebles propio si el administrador le ha puesto uno. Los administradores no tienen límites."""
+    u = con.execute("SELECT * FROM users WHERE id=?", (owner_id,)).fetchone()
+    row = con.execute("SELECT * FROM plans WHERE id=?", (u["plan_id"],)).fetchone()
     out = plan_json(row)
-    if row["max_props"] is not None:
-        out["maxProperties"] = row["max_props"]
-    out["customLimit"] = row["max_props"] is not None
+    out["trialUntil"] = None
+    if u["trial_until"] and u["trial_until"] >= date.today().isoformat() and u["trial_plan_id"]:
+        tp = con.execute("SELECT * FROM plans WHERE id=?", (u["trial_plan_id"],)).fetchone()
+        if tp and (tp["sort"], tp["id"]) > (row["sort"], row["id"]):
+            out = dict(plan_json(tp), trialUntil=u["trial_until"], ownPlan=row["name"])
+    out["ownPlanId"] = row["id"]
+    if u["max_props"] is not None:
+        out["maxProperties"] = u["max_props"]
+    out["customLimit"] = u["max_props"] is not None
+    if is_admin(u):
+        out.update(name="Administrador (sin límites)", maxProperties=None, maxHelpers=None,
+                   features={f: True for f in FEATURES}, customLimit=False, trialUntil=None)
     return out
+
+
+def need_feature(con, owner_id, feat):
+    plan = owner_plan(con, owner_id)
+    if not plan["features"][feat]:
+        raise ApiError(403, f"{FEATURE_TEXT[feat]} no están en el plan {plan['name']}. Para usarlas, mejore su plan.", "plan:" + feat)
+    return plan
 
 
 class PdfDoc:
@@ -796,7 +852,13 @@ def auto_invoices(today=None):
             "AND (c.end_date IS NULL OR c.end_date>=?) AND u.fiscal_name<>'' AND u.fiscal_nif<>'' AND c.tenant_nif<>'' "
             "AND NOT EXISTS (SELECT 1 FROM rent_invoices i WHERE i.contract_id=c.id AND i.ym=?)",
             (today.day, today.isoformat(), f"{today.year:04d}-{today.month:02d}-01", ym)).fetchall()
+        allowed = {}
         for c in rows:
+            owner = con.execute("SELECT owner_id FROM properties WHERE id=?", (c["property_id"],)).fetchone()["owner_id"]
+            if owner not in allowed:
+                allowed[owner] = owner_plan(con, owner)["features"]["facturas"]
+            if not allowed[owner]:
+                continue
             try:
                 inv = issue_invoice(con, c, ym, today)
                 con.commit()
@@ -1105,8 +1167,9 @@ def guess_property(props, address):
 
 
 def plan_json(p):
-    return {"id": p["id"], "name": p["name"], "price": p["price"],
-            "maxProperties": p["max_properties"], "maxHelpers": p["max_helpers"]}
+    return {"id": p["id"], "name": p["name"], "price": p["price"], "priceYear": p["price_year"],
+            "maxProperties": p["max_properties"], "maxHelpers": p["max_helpers"],
+            "features": {f: bool(p["f_" + f]) for f in FEATURES}}
 
 
 def is_admin(u):
@@ -1413,6 +1476,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.new_agreement(con, c, data)
             if m == "POST" and seg[2:] == ["invoices"]:
                 self.need_edit(lv, "pagos")
+                need_feature(con, owner_id, "facturas")
                 ym = self.contract_ym(c, data, con)
                 inv = issue_invoice(con, c, ym)
                 return {"id": inv["id"], "ref": invoice_ref(inv)}
@@ -1509,8 +1573,10 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.need_edit(lv, "suministros")
             if m == "POST" and len(seg) == 1:
+                need_feature(con, owner_id, "suministros")
                 return self.new_utility(con, owner_id, data)
             if m == "POST" and seg[1:] == ["read"]:
+                need_feature(con, owner_id, "suministros")
                 return self.read_utility(con, owner_id, data)
             uid = self.int_seg(seg, 1)
             u = con.execute("SELECT u.* FROM utilities u JOIN properties p ON p.id=u.property_id "
@@ -1543,6 +1609,20 @@ class Handler(BaseHTTPRequestHandler):
                     os.remove(os.path.join(UPLOADS, u["file"]))
                 except OSError:
                     pass
+                return None
+
+        if r == "plan-request":
+            if role != "owner" or is_authorized(con, user):
+                raise ApiError(403, "Solo el propietario puede cambiar de plan.")
+            if m == "DELETE":
+                con.execute("DELETE FROM plan_requests WHERE user_id=?", (owner_id,))
+                return None
+            if m == "POST":
+                pl = con.execute("SELECT * FROM plans WHERE id=?", (data.get("planId"),)).fetchone()
+                if not pl:
+                    raise ApiError(400, "Elija un plan.")
+                con.execute("INSERT OR REPLACE INTO plan_requests(user_id, plan_id, created_at) VALUES(?,?,?)",
+                            (owner_id, pl["id"], date.today().isoformat()))
                 return None
 
         if r in ("invites", "helpers"):
@@ -1635,6 +1715,7 @@ class Handler(BaseHTTPRequestHandler):
         plan = con.execute("SELECT id FROM plans ORDER BY sort, id LIMIT 1").fetchone()
         cur = con.execute("INSERT INTO users(name, phone, email, pass_hash, plan_id, created_at) VALUES(?,?,?,?,?,?)",
                           (name, phone, email, hash_pin(pin), plan["id"], date.today().isoformat()))
+        start_trial(con, cur.lastrowid)
         invite = re.sub(r"[^A-Z0-9]", "", str(data.get("invite") or "").upper())[:12]
         con.execute("INSERT INTO activations(user_id, token_hash, expires_at, invite) VALUES(?,?,?,?)",
                     (cur.lastrowid, hashlib.sha256(token.encode()).hexdigest(), int(time.time()) + ACTIVATION_SECONDS, invite))
@@ -1841,6 +1922,9 @@ class Handler(BaseHTTPRequestHandler):
                            "perms": {k: v for k, v in lv.items() if k != "perms"}, "can": lv["perms"]},
                "authorized": is_authorized(con, user),
                "carteras": carteras, "plan": owner_plan(con, owner_id), "properties": props,
+               "plans": [plan_json(p) for p in con.execute("SELECT * FROM plans ORDER BY sort, id")],
+               "planRequest": (lambda r: {"planId": r["plan_id"], "date": r["created_at"]} if r else None)(
+                   con.execute("SELECT * FROM plan_requests WHERE user_id=?", (owner_id,)).fetchone()),
                "utilities": utilities, "taxes": not owner["taxes_off"],
                "templates": {t: dict(zip(("subject", "body"), template(con, t))) for t in CLIENT_TEMPLATES}, "mailReady": smtp_ready(smtp_config(con)), "aiReady": ai_ready(ai_config(con)), "publicUrl": PUBLIC_URL, "playUrl": PLAY_URL, "helpers": [], "invites": []}
         if role == "owner":
@@ -1872,7 +1956,8 @@ class Handler(BaseHTTPRequestHandler):
         alias = text(data, "alias", 100)
         address = text(data, "address", 120, "Escriba la dirección.")
         utilities = 1 if data.get("utilities") else 0
-        if "suministros" in disabled_set(con.execute("SELECT disabled FROM users WHERE id=?", (owner_id,)).fetchone()):
+        if "suministros" in disabled_set(con.execute("SELECT disabled FROM users WHERE id=?", (owner_id,)).fetchone()) \
+                or not owner_plan(con, owner_id)["features"]["suministros"]:
             utilities = prop["utilities"] if prop else 0
         try:
             due = int(data.get("dueDay"))
@@ -1890,7 +1975,7 @@ class Handler(BaseHTTPRequestHandler):
             n = plan["maxProperties"]
             quien = "Su cuenta" if plan["customLimit"] else f"El plan {plan['name']}"
             raise ApiError(403, f"{quien} permite {n} {'inmueble' if n == 1 else 'inmuebles'}. "
-                                "Para añadir más, póngase en contacto con KLYP.")
+                                "Para añadir más, mejore su plan.", "plan:inmuebles")
         # tenant, phone, rent y start_ym son columnas de la primera versión: ya no se usan (ver contracts).
         cur = con.execute(
             "INSERT INTO properties(owner_id, alias, address, tenant, rent, due_day, start_ym, utilities, created_at) "
@@ -1919,6 +2004,9 @@ class Handler(BaseHTTPRequestHandler):
         nif = re.sub(r"[\s.-]", "", text(data, "tenantNif", 20)).upper()
         taddr = text(data, "tenantAddress", 160)
         auto = 1 if data.get("autoInvoice") else 0
+        owner = (prop or con.execute("SELECT owner_id FROM properties WHERE id=?", (c["property_id"],)).fetchone())["owner_id"]
+        if not owner_plan(con, owner)["features"]["facturas"]:
+            auto = c["auto_invoice"] if c else 0  # sin el plan no se activa (ni se quita la que ya hubiera)
         if auto and not nif:
             raise ApiError(400, "Para enviar la factura automáticamente hace falta el NIF del inquilino.")
         fiscal = (iva_pct, irpf_pct, nif, taddr, auto, inv_day)
@@ -2171,6 +2259,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(403, "No tiene permiso para ver este apartado.")
         if con.execute("SELECT taxes_off FROM users WHERE id=?", (owner_id,)).fetchone()[0]:
             raise ApiError(403, "El apartado Impuestos no está activado en esta cuenta.")
+        need_feature(con, owner_id, "impuestos")
         try:
             year = int(q.get("year") or date.today().year)
             tri = int(q.get("q") or 0)
@@ -2241,6 +2330,7 @@ class Handler(BaseHTTPRequestHandler):
             owner_id, role, lv = self.cartera(con, user)
             if lv["pagos"] < 1:
                 raise ApiError(403, "No tiene permiso para ver este informe.")
+            need_feature(con, owner_id, "impuestos")
             try:
                 year = int(self.query().get("year") or date.today().year)
             except ValueError:
@@ -2330,14 +2420,14 @@ class Handler(BaseHTTPRequestHandler):
                        (owner_id, email, email)).fetchone():
             raise ApiError(409, "Esa persona ya le está ayudando. Puede cambiar sus permisos en la lista.")
         con.execute("DELETE FROM invites WHERE owner_id=? AND email=?", (owner_id, email))
-        plan = con.execute("SELECT p.* FROM plans p JOIN users u ON u.plan_id=p.id WHERE u.id=?", (owner_id,)).fetchone()
+        plan = owner_plan(con, owner_id)
         used = (con.execute("SELECT COUNT(*) FROM members WHERE owner_id=?", (owner_id,)).fetchone()[0]
                 + con.execute("SELECT COUNT(*) FROM invites WHERE owner_id=?", (owner_id,)).fetchone()[0])
-        if plan["max_helpers"] is not None and used >= plan["max_helpers"]:
-            n = plan["max_helpers"]
+        if plan["maxHelpers"] is not None and used >= plan["maxHelpers"]:
+            n = plan["maxHelpers"]
             msg = (f"El plan {plan['name']} no incluye personas que le ayuden." if n == 0 else
                    f"El plan {plan['name']} permite {n} {'persona' if n == 1 else 'personas'} que le ayuden.")
-            raise ApiError(403, msg + " Para añadir más hay que cambiar de plan.")
+            raise ApiError(403, msg + " Para añadir más, mejore su plan.", "plan:ayudantes")
         if not smtp_ready(smtp_config(con)):
             raise ApiError(503, "Ahora mismo no se pueden enviar correos. Póngase en contacto con KLYP.")
         code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
@@ -2431,8 +2521,12 @@ class Handler(BaseHTTPRequestHandler):
                 "authorized": is_authorized(con, u), "accountType": u["account_type"],
                 "helps": [r["name"] for r in con.execute("SELECT o.name FROM members m JOIN users o ON o.id=m.owner_id WHERE m.user_id=?", (u["id"],))],
                 "mustSetPin": bool(u["must_set_pin"]),
+                "trialUntil": u["trial_until"] if u["trial_until"] and u["trial_until"] >= date.today().isoformat() else None,
+                "planRequest": u["req_plan"], "planRequestDate": u["req_date"],
             } for u in con.execute(
                 "SELECT u.*, (SELECT COUNT(*) FROM properties p WHERE p.owner_id=u.id AND p.archived=0) AS props, "
+                "(SELECT plan_id FROM plan_requests r WHERE r.user_id=u.id) AS req_plan, "
+                "(SELECT created_at FROM plan_requests r WHERE r.user_id=u.id) AS req_date, "
                 "(SELECT COUNT(*) FROM members m WHERE m.owner_id=u.id) AS helpers FROM users u ORDER BY u.id DESC")]
             plans = [plan_json(p) for p in con.execute("SELECT * FROM plans ORDER BY sort, id")]
             return {"users": users, "plans": plans}
@@ -2467,6 +2561,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, "Configure primero el correo (SMTP).")
             uid = con.execute("INSERT INTO users(name, phone, email, pass_hash, plan_id, created_at, must_set_pin) VALUES(?,?,?,?,?,?,1)",
                               (name, email, email, hash_pin(secrets.token_urlsafe(24)), plan["id"], date.today().isoformat())).lastrowid
+            start_trial(con, uid)
             self.new_activation(con, con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone(), cfg)
             return {"id": uid, "email": email}
         if m == "POST" and len(seg) == 3 and seg[0] == "users" and seg[2] == "wipe":
@@ -2501,6 +2596,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not con.execute("SELECT 1 FROM plans WHERE id=?", (data["planId"],)).fetchone():
                     raise ApiError(400, "Ese plan no existe.")
                 con.execute("UPDATE users SET plan_id=? WHERE id=?", (data["planId"], uid))
+                con.execute("DELETE FROM plan_requests WHERE user_id=?", (uid,))
             if "accountType" in data:
                 t = data["accountType"]
                 if t not in ("owner", "authorized"):
@@ -2558,6 +2654,11 @@ class Handler(BaseHTTPRequestHandler):
             con.execute("UPDATE plans SET name=?, price=?, max_properties=?, max_helpers=? WHERE id=?",
                         (text(data, "name", 30, "El plan necesita un nombre."), text(data, "price", 30),
                          limit("maxProperties"), limit("maxHelpers"), pid))
+            if "priceYear" in data:
+                con.execute("UPDATE plans SET price_year=? WHERE id=?", (text(data, "priceYear", 30), pid))
+            for f in FEATURES:
+                if f in (data.get("features") or {}):
+                    con.execute(f"UPDATE plans SET f_{f}=? WHERE id=?", (1 if data["features"][f] else 0, pid))
             return None
         raise ApiError(404, "No encontrado.")
 

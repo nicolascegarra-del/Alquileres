@@ -81,6 +81,25 @@ En `/admin`, la tabla de usuarios muestra de cada uno: alta, último acceso, inm
 - **Límite de inmuebles:** cada plan tiene su máximo (se cambia en «Planes y límites»). Además, a un usuario concreto se le puede poner un límite propio desde «Ver», que manda sobre el del plan. Bajar el límite no borra inmuebles: solo impide añadir más.
 - **Facturas de suministros:** «Desactivar» quita a ese usuario la pestaña Facturas y la casilla «Necesito facturas de suministros». Sus facturas no se borran y vuelven a verse si se activa otra vez.
 
+## Planes y «Mejore su plan»
+
+| | Gratis | Básico | Pro |
+|---|---|---|---|
+| Precio | 0 € | 3,99 €/mes o 39 €/año | 7,99 €/mes o 79 €/año |
+| Inmuebles | 1 | 5 | Sin límite |
+| Personas que ayudan | 1 | 3 | 10 |
+| Cobros, retrasos, acuerdos, WhatsApp, IPC | Sí | Sí | Sí |
+| Facturas de suministros y lectura con IA | No | Sí | Sí |
+| Impuestos, informe anual y ZIP | No | Sí | Sí |
+| Facturas de alquiler | No | No | Sí |
+
+- Estos valores se pusieron una sola vez al actualizar. Después se cambian en `/admin` → «Planes y límites» (nombre, precio al mes y al año, límites y qué incluye cada plan).
+- **Prueba gratis:** quien se registra (o a quien da de alta el superadmin) prueba 30 días el plan «Básico». Después vuelve a su plan sin perder nada. La última semana ve en Inicio un aviso con los días que le quedan. En `/admin` aparece «Prueba hasta…».
+- **Al llegar a un límite** (añadir un inmueble o una persona de más, subir una factura de suministros, abrir Impuestos, descargar el informe anual o emitir una factura de alquiler) se abre la pantalla **«Mejore su plan»**: explica qué incluye cada plan, recomienda el más barato que sirve y tiene el botón «Quiero el plan…». El servidor también lo comprueba.
+- **Nunca se borra nada:** si un usuario baja de plan, sigue viendo y cobrando lo que tenía; solo no puede crear cosas nuevas que su plan no incluye. Las facturas automáticas de alquiler se dejan de emitir sin el plan Pro.
+- **Mientras no haya pago en línea:** «Quiero el plan…» deja una petición. En `/admin` el usuario aparece con «Pide Básico (fecha)». Póngase en contacto con él y cámbiele el plan en el desplegable; la petición desaparece sola.
+- Los **administradores** no tienen límites.
+
 ## Añadir personas y dar de alta propietarios
 
 - **El propietario**, en Cuenta → **Añadir una persona**: nombre, correo y qué puede ver o anotar en cada apartado. Le llega un correo con un enlace (vale 7 días) para **crear su contraseña** y entrar; si ya tenía cuenta con ese correo, solo tiene que entrar con su clave para aceptar. No hay códigos. Desde la lista se puede reenviar o anular la invitación y cambiar los permisos.

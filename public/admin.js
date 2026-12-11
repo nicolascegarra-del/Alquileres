@@ -20,6 +20,7 @@
   }
   function plan(id) { return D.plans.filter(function (p) { return p.id === id; })[0]; }
   var MODS = [['pagos', 'Pagos'], ['inmuebles', 'Inmuebles']], VER = null;
+  var FEATS = [['suministros', 'Suministros'], ['impuestos', 'Impuestos'], ['facturas', 'Facturas de alquiler']];
   function limite(u) { return u.maxProps != null ? u.maxProps : plan(u.planId).maxProperties; }
   function tope(n) { return n == null ? 'sin límite' : n; }
 
@@ -47,7 +48,9 @@
         ' <button class="btn plain" data-ver="' + u.id + '">Ver</button></td><td class="num">' + u.helpers + ' / ' + tope(p.maxHelpers) + '</td>' +
         '<td><select data-plan-user="' + u.id + '" aria-label="Plan de ' + esc(u.name) + '">' + D.plans.map(function (x) {
           return '<option value="' + x.id + '"' + (x.id === u.planId ? ' selected' : '') + '>' + esc(x.name) + '</option>';
-        }).join('') + '</select></td>' +
+        }).join('') + '</select>' +
+        (u.trialUntil ? '<br><span class="pill warn">Prueba hasta ' + fecha(u.trialUntil) + '</span>' : '') +
+        (u.planRequest ? '<br><span class="pill ok">Pide ' + esc((plan(u.planRequest) || {}).name || '') + ' (' + fecha(u.planRequestDate) + ')</span>' : '') + '</td>' +
         '<td>' + (u.taxesEnabled ? '<span class="pill ok">Activado</span> <button class="btn plain" data-imp="' + u.id + '" data-v="0">Desactivar</button>'
           : '<span class="pill none">No</span> <button class="btn" data-imp="' + u.id + '" data-v="1">Activar</button>') + '</td>' +
         '<td>' + (u.disabled.indexOf('suministros') < 0
@@ -62,9 +65,13 @@
     }).join('') : '<tr><td colspan="13" class="muted">' + (D.users.length ? 'Ningún usuario coincide con la búsqueda.' : 'Todavía no se ha dado de alta nadie.') + '</td></tr>';
     $('planes').innerHTML = D.plans.map(function (p) {
       return '<tr><td><input type="text" id="pl-nombre-' + p.id + '" value="' + esc(p.name) + '" maxlength="30" aria-label="Nombre del plan"></td>' +
-        '<td><input type="text" id="pl-precio-' + p.id + '" value="' + esc(p.price) + '" maxlength="30" aria-label="Precio"></td>' +
+        '<td><input type="text" id="pl-precio-' + p.id + '" value="' + esc(p.price) + '" maxlength="30" aria-label="Precio al mes"></td>' +
+        '<td><input type="text" id="pl-anual-' + p.id + '" value="' + esc(p.priceYear || '') + '" maxlength="30" aria-label="Precio al año"></td>' +
         '<td><input type="number" id="pl-inm-' + p.id + '" value="' + (p.maxProperties == null ? '' : p.maxProperties) + '" min="0" placeholder="Sin límite" aria-label="Máximo de inmuebles"></td>' +
         '<td><input type="number" id="pl-ayu-' + p.id + '" value="' + (p.maxHelpers == null ? '' : p.maxHelpers) + '" min="0" placeholder="Sin límite" aria-label="Máximo de ayudantes"></td>' +
+        '<td>' + FEATS.map(function (f) {
+          return '<label class="mod"><input type="checkbox" id="pl-f-' + f[0] + '-' + p.id + '"' + (p.features[f[0]] ? ' checked' : '') + '>' + f[1] + '</label>';
+        }).join('') + '</td>' +
         '<td><button class="btn primary" data-guardar-plan="' + p.id + '">Guardar</button></td></tr>';
     }).join('');
   }
@@ -276,7 +283,9 @@
     }).catch(function (e) { toast(e.message); });
     if (u) change(api('PUT', '/api/admin/users/' + u, { blocked: b.getAttribute('data-v') === '1' }), b.getAttribute('data-v') === '1' ? 'Cuenta desactivada.' : 'Cuenta activada.');
     if (p) change(api('PUT', '/api/admin/plans/' + p, {
-      name: $('pl-nombre-' + p).value, price: $('pl-precio-' + p).value, maxProperties: $('pl-inm-' + p).value, maxHelpers: $('pl-ayu-' + p).value
+      name: $('pl-nombre-' + p).value, price: $('pl-precio-' + p).value, priceYear: $('pl-anual-' + p).value,
+      maxProperties: $('pl-inm-' + p).value, maxHelpers: $('pl-ayu-' + p).value,
+      features: FEATS.reduce(function (o, f) { o[f[0]] = $('pl-f-' + f[0] + '-' + p).checked; return o; }, {})
     }), 'Plan guardado.');
   });
 

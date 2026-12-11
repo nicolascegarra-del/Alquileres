@@ -132,6 +132,65 @@
   }
   /* Dirección para los enlaces que se envían: la pública configurada o, si no hay, la actual. */
   function base() { return (S.data && S.data.publicUrl) || location.origin; }
+  /* ---------- planes ---------- */
+  function feat(f) { return !!(S.data.plan.features && S.data.plan.features[f]); }
+  function llenoInm() { var pl = S.data.plan; return pl.maxProperties != null && S.data.properties.length >= pl.maxProperties; }
+  function llenoAyu() { var pl = S.data.plan; return pl.maxHelpers != null && S.data.helpers.length + S.data.invites.length >= pl.maxHelpers; }
+  function mejorar(motivo) { go({ name: 'mejorar', motivo: motivo, from: S.screen }); }
+  function diasHasta(iso) { var a = iso.split('-').map(Number), t = hoy(); return Math.round((Date.UTC(a[0], a[1] - 1, a[2]) - Date.UTC(t.y, t.m - 1, t.d)) / 864e5); }
+  function nomPlan(id) { var p = S.data.plans.filter(function (x) { return x.id === id; })[0]; return p ? p.name : ''; }
+  var MOTIVOS = {
+    inmuebles: ['Ha llegado al límite de inmuebles', function (pl) { return 'Su plan ' + esc(pl.name) + ' permite ' + (pl.maxProperties === 1 ? '1 inmueble' : pl.maxProperties + ' inmuebles') + '. Para añadir más, elija un plan mayor.'; }],
+    ayudantes: ['Ha llegado al límite de personas que le ayudan', function (pl) { return 'Su plan ' + esc(pl.name) + (pl.maxHelpers ? ' permite ' + (pl.maxHelpers === 1 ? '1 persona' : pl.maxHelpers + ' personas') : ' no incluye personas que le ayuden') + '. Para añadir más, elija un plan mayor.'; }],
+    suministros: ['Facturas de luz y agua', function () { return 'Suba las facturas de luz, agua u otros gastos, la app las lee sola y se las envía al inquilino para que se las pague.'; }],
+    impuestos: ['Impuestos e informe anual', function () { return 'Tenga preparado lo que ha cobrado y facturado cada trimestre y el informe del año para la Renta, listo para su asesor.'; }],
+    facturas: ['Facturas de alquiler', function () { return 'Haga las facturas de alquiler de locales y oficinas, con IVA y retención, y envíelas al inquilino cada mes.'; }]
+  };
+  function lineasPlan(p) {
+    var si = function (t) { return '<li class="si">' + t + '</li>'; }, no = function (t) { return '<li class="no">' + t + '</li>'; };
+    var inm = p.maxProperties == null ? 'Inmuebles sin límite' : p.maxProperties === 1 ? '1 inmueble' : 'Hasta ' + p.maxProperties + ' inmuebles';
+    var ayu = p.maxHelpers == null ? 'Personas que le ayudan sin límite' : p.maxHelpers === 0 ? 'Sin personas que le ayuden' : p.maxHelpers === 1 ? '1 persona que le ayuda' : 'Hasta ' + p.maxHelpers + ' personas que le ayudan';
+    return '<ul class="plan-lista">' + si(inm) + si('Cobros, retrasos, acuerdos de pago y avisos por WhatsApp') + (p.maxHelpers === 0 ? no(ayu) : si(ayu)) +
+      (p.features.suministros ? si : no)('Facturas de luz y agua, con lectura automática') +
+      (p.features.impuestos ? si : no)('Impuestos e informe anual para la Renta') +
+      (p.features.facturas ? si : no)('Facturas de alquiler (locales y oficinas)') + '</ul>';
+  }
+  /* El plan más barato que incluye lo que se pide (para destacarlo). */
+  function planParaMotivo(m) {
+    var pl = S.data.plan, ps = S.data.plans;
+    for (var i = 0; i < ps.length; i++) {
+      var p = ps[i];
+      if (p.id === pl.id) continue;
+      if (MOTIVOS[m] && m !== 'inmuebles' && m !== 'ayudantes' && p.features[m]) return p.id;
+      if (m === 'inmuebles' && (p.maxProperties == null || p.maxProperties > S.data.properties.length)) return p.id;
+      if (m === 'ayudantes' && (p.maxHelpers == null || p.maxHelpers > S.data.helpers.length + S.data.invites.length)) return p.id;
+    }
+    return null;
+  }
+  function vMejorar(s) {
+    var d = S.data, pl = d.plan, mo = MOTIVOS[s.motivo], dueno = esPropietario() && !d.authorized, req = d.planRequest;
+    var destaca = s.motivo ? planParaMotivo(s.motivo) : null, propio = pl.ownPlanId;
+    var h = '<button class="back" data-act="volver">‹ Volver</button><header class="stack"><h1>' + (mo ? mo[0] : 'Planes') + '</h1>' +
+      (mo ? '<p>' + mo[1](pl) + '</p>' : '<p class="muted">Elija el plan que mejor le venga. Puede cambiar cuando quiera y nunca se borra nada.</p>') + '</header>';
+    if (pl.trialUntil) h += '<p class="msg">Está probando gratis el plan <b>' + esc(pl.name) + '</b> hasta el ' + fecha(pl.trialUntil) + '. Después pasará al plan ' + esc(pl.ownPlan) + ' sin perder nada.</p>';
+    if (!dueno) h += '<p class="msg">Los planes los elige ' + esc(d.cartera.ownerName) + '. Dígale que mejore su plan si necesita esto.</p>';
+    if (req && dueno) {
+      h += '<section class="card"><h2>Ha pedido el plan ' + esc(nomPlan(req.planId)) + '</h2><p>Lo pidió el ' + fecha(req.date) + '. KLYP se pondrá en contacto con usted para activarlo.</p>' +
+        '<button class="btn plain" data-act="anular-plan">Anular la petición</button></section>';
+    }
+    h += d.plans.map(function (p) {
+      var actual = p.id === propio, prueba = pl.trialUntil && p.id === pl.id;
+      return '<section class="card plan' + (p.id === destaca ? ' destacado' : '') + '">' +
+        (p.id === destaca ? '<p class="pill ok">Le recomendamos este</p>' : '') +
+        '<h2>' + esc(p.name) + '</h2><p class="price">' + esc(p.price) + '</p>' + (p.priceYear ? '<p class="muted">o ' + esc(p.priceYear) + '</p>' : '') +
+        lineasPlan(p) +
+        (actual ? '<p class="pill none">Su plan actual</p>' : prueba ? '<p class="pill warn">Lo está probando gratis</p>' : '') +
+        (dueno && !actual && !(req && req.planId === p.id) ? '<button class="btn' + (p.id === destaca ? ' primary' : '') + '" data-act="pedir-plan" data-id="' + p.id + '">Quiero el plan ' + esc(p.name) + '</button>' : '') +
+        '</section>';
+    }).join('');
+    return h;
+  }
+
   /* ---------- tener la app en el móvil ---------- */
   var pedirInstalar = null; // aviso de instalación de Chrome en Android (un toque para instalar)
   window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); pedirInstalar = e; if (S.data && !S.screen) render(false); });
@@ -148,6 +207,15 @@
   }
   function avisoInstalarOculto() { try { return localStorage.getItem('klyp_no_instalar') === '1'; } catch (e) { return false; } }
   /* Recuadro en Inicio para quien aún usa la app desde el navegador del móvil. */
+  /* Aviso en Inicio la última semana de la prueba gratis. */
+  function avisoPrueba() {
+    var pl = S.data.plan;
+    if (!pl.trialUntil || !esPropietario() || diasHasta(pl.trialUntil) > 7) return '';
+    var n = diasHasta(pl.trialUntil);
+    return '<section class="card mejora"><h2>' + (n <= 0 ? 'Hoy es el último día' : 'Quedan ' + dias(n)) + ' de su prueba gratis</h2>' +
+      '<p>Después pasará al plan ' + esc(pl.ownPlan) + '. No perderá nada, pero no podrá usar lo que no incluye ese plan.</p>' +
+      '<button class="btn primary" data-act="mejorar">Ver los planes</button></section>';
+  }
   function avisoInstalar() {
     if (instalada() || sistema() === 'otro' || avisoInstalarOculto()) return '';
     return '<section class="card instalar-aviso"><h2>Tenga la app en la pantalla de su móvil</h2>' +
@@ -242,6 +310,7 @@
   }
   function fail(e) {
     if (e.status === 401) { S.data = null; S.err = ''; render(true); return; }
+    if (e.code && String(e.code).indexOf('plan:') === 0 && S.data) { mejorar(e.code.slice(5)); return; }
     toast(e.message || 'No se ha podido completar. Inténtelo otra vez.');
   }
   function load(top) {
@@ -365,7 +434,7 @@
     var h = hoy(), r = rango(), ps = S.data.properties, prev = 0, cob = 0, efe = 0, ban = 0, otro = 0, venc = 0, acu = 0;
     var head = '<header class="stack"><h1>Inicio</h1>' +
       (S.data.carteras.length > 1 ? '<p class="muted">Alquileres de ' + esc(S.data.cartera.ownerName) + '</p>' : '') + '</header>';
-    if (!ps.length) return head + avisoInstalar() + vacio();
+    if (!ps.length) return head + avisoPrueba() + avisoInstalar() + vacio();
     ps.forEach(function (p) {
       p.months.forEach(function (mo) {
         if (mo.ym < r[0] || mo.ym > r[1] || mo.agreementId) return;
@@ -396,7 +465,7 @@
     var pend = Math.max(0, prev - cob), pct = prev ? Math.min(100, Math.round(cob / prev * 100)) : 0;
     var titulo = S.periodo === '3m' ? 'De ' + mes(r[0]) + ' a ' + mes(r[1]) : S.periodo === 'anio' ? 'Año ' + h.y + ' hasta hoy' : mes(h.ym, true) + ' ' + h.y;
     var kv = function (k, v, cls) { return '<div class="kv"><span>' + k + '</span><b class="r' + (cls ? ' ' + cls : '') + '">' + eur(v) + '</b></div>'; };
-    return head + avisoInstalar() +
+    return head + avisoPrueba() + avisoInstalar() +
       '<div class="seg seg3">' + [['mes', 'Este mes'], ['3m', 'Últimos 3 meses'], ['anio', 'Año en curso']].map(function (o) {
         return '<button data-act="periodo" data-v="' + o[0] + '" aria-pressed="' + (S.periodo === o[0]) + '">' + o[1] + '</button>';
       }).join('') + '</div>' +
@@ -415,7 +484,8 @@
         kv('Facturado (' + sn + (sn === 1 ? ' factura' : ' facturas') + ')', sf) + kv('Cobrado en efectivo', se) + kv('Cobrado por banco', sb) + (so ? kv('Cobrado sin indicar cómo', so) : '') + (sf - sc - sp > 0.004 ? kv('En acuerdos de pago', sf - sc - sp) : '') + '</section>' : '') +
       '<section class="card"><h2>Informe anual en PDF</h2><p class="muted">Resumen del año con gráficos: lo cobrado de alquileres y suministros, lo pendiente, la deuda, la ocupación y el detalle por inmueble.</p>' +
       '<div class="grid2"><label class="f">Año<select id="inf-year">' + [h.y, h.y - 1].map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select></label>' +
-      '<a class="btn primary" id="inf-link" style="align-self:end" download href="/api/report?year=' + h.y + '&cartera=' + encodeURIComponent(S.cartera || '') + '">Descargar el informe</a></div></section>';
+      (feat('impuestos') ? '<a class="btn primary" id="inf-link" style="align-self:end" download href="/api/report?year=' + h.y + '&cartera=' + encodeURIComponent(S.cartera || '') + '">Descargar el informe</a>'
+        : '<button class="btn primary" style="align-self:end" data-act="mejorar" data-v="impuestos">Descargar el informe</button>') + '</div></section>';
   }
   function filaAcuerdo(a) {
     var e = estAc(a);
@@ -709,7 +779,7 @@
       '<input type="text" id="piso-alias" maxlength="100"' + val('alias') + '></label>' +
       '<label class="f">Dirección<input type="text" id="piso-dir" maxlength="120" placeholder="Calle, número y piso" required' + val('address') + '></label>' +
       '<label class="f">Día del mes en que paga<input type="number" id="piso-dia" inputmode="numeric" min="1" max="28" required value="' + (p ? p.dueDay : 5) + '"></label>' +
-      (lv('suministros') >= 1 ? '<label class="check"><input type="checkbox" id="piso-sum"' + (p && p.utilities ? ' checked' : '') + '>' +
+      (lv('suministros') >= 1 && (feat('suministros') || (p && p.utilities)) ? '<label class="check"><input type="checkbox" id="piso-sum"' + (p && p.utilities ? ' checked' : '') + '>' +
         '<span><b>Necesito facturas de suministros</b><small>Márquelo si el inquilino paga aparte la luz, el agua u otros gastos y quiere subirle las facturas.</small></span></label>' : '') +
       (p ? '' : '<h2>Inquilino</h2>' + camposContrato(null, true)) +
       '<button class="btn primary" type="submit">Guardar</button></form>';
@@ -751,6 +821,7 @@
 
   /* ---------- impuestos ---------- */
   function vImpuestos() {
+    if (!feat('impuestos')) return '<header class="stack"><h1>Impuestos</h1></header>' + tarjetaMejora('impuestos');
     var h = hoy(), y = S.taxYear || h.y, q = S.taxQ == null ? Math.floor((h.m - 1) / 3) + 1 : S.taxQ, clave = y + '-' + q + '-' + S.cartera, T = S.taxData;
     S.taxYear = y; S.taxQ = q;
     if (!T || T.clave !== clave) {
@@ -817,7 +888,14 @@
       tipos: anio.reduce(function (acc, u) { var t = tipo(u); acc[t] = (acc[t] || 0) + u.amount; return acc; }, {})
     };
   }
+  function tarjetaMejora(m) {
+    var id = planParaMotivo(m);
+    return '<section class="card mejora"><h2>' + MOTIVOS[m][0] + '</h2><p>' + MOTIVOS[m][1](S.data.plan) + '</p>' +
+      (id ? '<p class="muted">Incluido en el plan ' + esc(nomPlan(id)) + '.</p>' : '') +
+      '<button class="btn primary" data-act="mejorar" data-v="' + m + '">Ver planes</button></section>';
+  }
   function vFacturas() {
+    if (!feat('suministros') && !S.data.utilities.length) return '<header class="stack"><h1>Suministros</h1></header>' + tarjetaMejora('suministros');
     var conSum = S.data.properties.filter(function (p) { return p.utilities; }), edit = can('suministros'), cobra = cobraSum(), y = hoy().y;
     if (S.facProp && !prop(S.facProp)) S.facProp = 0;
     var us = S.data.utilities.filter(function (u) { return !S.facProp || u.propertyId === S.facProp; });
@@ -1090,7 +1168,9 @@
       h += '<section class="card"><h2>Mi plan: ' + esc(pl.name) + '</h2>' +
         '<div class="kv"><span>Inmuebles</span><b class="r">' + d.properties.length + (pl.maxProperties == null ? ' (sin límite)' : ' de ' + pl.maxProperties) + '</b></div>' +
         '<div class="kv"><span>Personas que me ayudan</span><b class="r">' + (d.helpers.length + d.invites.length) + (pl.maxHelpers == null ? ' (sin límite)' : ' de ' + pl.maxHelpers) + '</b></div>' +
-        '<p class="muted">Para cambiar de plan, póngase en contacto con KLYP.</p></section>' +
+        (pl.trialUntil ? '<p class="msg">Está probando gratis el plan ' + esc(pl.name) + ' hasta el ' + fecha(pl.trialUntil) + '. Después pasará al plan ' + esc(pl.ownPlan) + ' sin perder nada.</p>' : '') +
+        (d.planRequest ? '<p class="muted">Ha pedido el plan ' + esc(nomPlan(d.planRequest.planId)) + '. KLYP se pondrá en contacto con usted.</p>' : '') +
+        (d.user.isAdmin ? '' : '<button class="btn" data-act="mejorar">Ver los planes</button>') + '</section>' +
         '<section class="card"><h2>Personas que me ayudan</h2>' +
         (d.helpers.length || d.invites.length ? '' : '<p class="muted">Añada a un hijo o a su gestor y elija qué apartados ve cada uno: por ejemplo, uno revisa los pagos y otro sube las facturas. Le llegará un correo para crear su contraseña.</p>') +
         d.helpers.map(function (a) {
@@ -1185,6 +1265,7 @@
       else if (s && s.name === 'importe') h = vImporte(s);
       else if (s && s.name === 'invitar') h = vInvitar(s);
       else if (s && s.name === 'instalar') h = vInstalar();
+      else if (s && s.name === 'mejorar') h = vMejorar(s);
       else if (s && s.name === 'borrar-cuenta') h = vBorrarCuenta();
       else h = { inicio: vInicio, pendiente: vPendiente, facturas: vFacturas, impuestos: vImpuestos, pisos: vPisos, cuenta: vCuenta }[S.tab]();
       tabsBar.hidden = false; appEl.classList.remove('no-tabs');
@@ -1222,7 +1303,18 @@
     else if (act === 'fin-contrato') go({ name: 'fin-contrato', id: id, cid: cid });
     else if (act === 'editar-contrato') go({ name: 'form-contrato', id: id, cid: cid });
     else if (act === 'ipc') go({ name: 'form-ipc', id: id, cid: cid });
-    else if (act === 'ir') go({ name: b.getAttribute('data-screen') });
+    else if (act === 'ir') {
+      var scr = b.getAttribute('data-screen');
+      if (scr === 'form-piso' && llenoInm()) return mejorar('inmuebles');
+      if (scr === 'invitar' && llenoAyu()) return mejorar('ayudantes');
+      go({ name: scr });
+    }
+    else if (act === 'mejorar') mejorar(b.getAttribute('data-v') || null);
+    else if (act === 'pedir-plan') {
+      run(function () { return api('POST', '/api/plan-request', { planId: id }); }, 'Petición enviada. KLYP se pondrá en contacto con usted para activar el plan.')
+        .then(function () { window.scrollTo(0, 0); });
+    }
+    else if (act === 'anular-plan') run(function () { return api('DELETE', '/api/plan-request'); }, 'Petición anulada.');
     else if (act === 'no-instalar') {
       try { localStorage.setItem('klyp_no_instalar', '1'); } catch (e) { /* sin almacenamiento */ }
       toast('De acuerdo. Lo tiene en Cuenta cuando quiera.'); render(false);
@@ -1252,6 +1344,7 @@
       run(function () { return api('DELETE', '/api/receipts/' + b.getAttribute('data-rid')); }, 'Cobro quitado.');
     }
     else if (act === 'emitir-factura') {
+      if (!feat('facturas')) return mejorar('facturas');
       run(function () { return api('POST', '/api/contracts/' + cid + '/invoices', { ym: ym }); }, 'Factura emitida.');
     }
     else if (act === 'enviar-factura-alq') {
@@ -1265,6 +1358,7 @@
     else if (act === 'fs') tamano(Number(b.getAttribute('data-v')), true);
     else if (act === 'fs-set') fijarTam(Number(b.getAttribute('data-v')), true);
     else if (act === 'nueva-factura') {
+      if (!feat('suministros')) return mejorar('suministros');
       S.doc = null; S.pages = [];
       if (S.fac && S.fac.url) URL.revokeObjectURL(S.fac.url);
       S.fac = { paso: 'doc', leer: true, campos: { propertyId: id, kind: 'luz' } };

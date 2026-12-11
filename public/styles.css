@@ -196,3 +196,12 @@ label.radio small{display:block;color:var(--muted);font-size:.85rem}
 .legal article h2{margin-top:.6rem}
 .legal article ul,.legal article ol{margin:0;padding-left:1.3rem;display:flex;flex-direction:column;gap:.4rem}
 .lista{margin:0;padding-left:1.3rem;display:flex;flex-direction:column;gap:.35rem}
+
+/* Planes */
+.plan-lista{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.4rem}
+.plan-lista li{padding-left:1.6rem;position:relative;line-height:1.4}
+.plan-lista li.si::before{content:"✓";position:absolute;left:0;color:var(--ok);font-weight:700}
+.plan-lista li.no{color:var(--muted);text-decoration:line-through}
+.plan-lista li.no::before{content:"–";position:absolute;left:.2rem;text-decoration:none}
+.card.plan.destacado,.card.mejora{border:2px solid var(--accent)}
+.card.plan .pill{align-self:flex-start}

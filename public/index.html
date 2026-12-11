@@ -56,6 +56,7 @@
 
   <section class="stack-lg">
     <h2>Planes</h2>
+    <p class="muted">Pruebe gratis 30 días el plan Básico al crear su cuenta, sin tarjeta. Después elige: si no hace nada, sigue con el plan Gratis y no pierde nada.</p>
     <div class="plans" id="planes"><p class="muted">Cargando planes…</p></div>
   </section>
 
@@ -76,7 +77,11 @@
     document.getElementById('planes').innerHTML = d.plans.map(function (p) {
       var inm = p.maxProperties == null ? 'Inmuebles sin límite' : (p.maxProperties === 1 ? '1 inmueble' : 'Hasta ' + p.maxProperties + ' inmuebles');
       var ay = p.maxHelpers == null ? 'Familiares o gestores sin límite' : (p.maxHelpers === 0 ? 'Solo para usted' : (p.maxHelpers === 1 ? '1 familiar o gestor invitado' : 'Hasta ' + p.maxHelpers + ' familiares o gestores'));
-      return '<div class="card"><h3>' + esc(p.name) + '</h3><p class="price">' + esc(p.price) + '</p><ul class="clean"><li>' + inm + '</li><li>' + ay + '</li><li>Pagos, impagos y facturas de suministros</li></ul></div>';
+      var f = p.features || {}, li = function (ok, t) { return ok ? '<li>' + t + '</li>' : ''; };
+      return '<div class="card"><h3>' + esc(p.name) + '</h3><p class="price">' + esc(p.price) + '</p>' + (p.priceYear ? '<p class="muted">o ' + esc(p.priceYear) + '</p>' : '') +
+        '<ul class="clean"><li>' + inm + '</li><li>Cobros, retrasos y acuerdos de pago</li><li>' + ay + '</li>' +
+        li(f.suministros, 'Facturas de luz y agua, con lectura automática') + li(f.impuestos, 'Impuestos e informe anual para la Renta') +
+        li(f.facturas, 'Facturas de alquiler') + '</ul></div>';
     }).join('');
   }).catch(function () { document.getElementById('planes').innerHTML = '<p class="muted">No se han podido cargar los planes.</p>'; });
 
