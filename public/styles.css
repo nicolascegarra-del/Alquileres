@@ -192,3 +192,7 @@ label.radio small{display:block;color:var(--muted);font-size:.85rem}
 .paso-ico{flex:none;width:1.9rem;height:1.9rem;fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .paso-ico circle{fill:var(--accent);stroke:none}
 .instalar-aviso{border-color:var(--accent)}
+.legal article{max-width:760px;line-height:1.55}
+.legal article h2{margin-top:.6rem}
+.legal article ul,.legal article ol{margin:0;padding-left:1.3rem;display:flex;flex-direction:column;gap:.4rem}
+.lista{margin:0;padding-left:1.3rem;display:flex;flex-direction:column;gap:.35rem}

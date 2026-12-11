@@ -159,6 +159,20 @@
   var ICO_ANADIR = '<svg class="paso-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v8M8 12h8"/></svg>';
   var ICO_PUNTOS = '<svg class="paso-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5.5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="18.5" r="1.4"/></svg>';
   function paso(n, ico, txt) { return '<li class="paso"><span class="paso-n">' + n + '</span>' + (ico || '') + '<span>' + txt + '</span></li>'; }
+  function vBorrarCuenta() {
+    var d = S.data, solo = d.authorized;
+    return '<button class="back" data-act="volver">‹ Volver</button><header class="stack"><h1>Borrar mi cuenta</h1></header>' +
+      '<section class="card"><p><b>Se borrará todo al momento y no se podrá recuperar:</b></p><ul class="lista">' +
+      (solo ? '<li>Su cuenta y su clave.</li><li>Su acceso a los alquileres de quien le invitó. Los alquileres de esa persona <b>no</b> se borran.</li>'
+        : '<li>Su cuenta y su clave.</li><li>Sus inmuebles, inquilinos, cobros y acuerdos de pago.</li>' +
+          '<li>Las facturas de suministros y las facturas de alquiler, con sus PDF.</li>' +
+          '<li>El acceso de las personas que le ayudan.</li>') +
+      '</ul>' + (solo ? '' : '<p class="err">La ley obliga a guardar varios años las facturas que ha emitido. Si las necesita, descárguelas antes desde la pestaña Impuestos.</p>') +
+      '</section><form id="form-borrar-cuenta" class="stack-lg">' +
+      '<label class="f">Escriba su clave para confirmar<input type="password" id="borrar-pin" autocomplete="current-password" required></label>' +
+      '<button class="btn danger" type="submit">Borrar mi cuenta para siempre</button>' +
+      '<button class="btn plain" type="button" data-act="volver">No, volver</button></form>';
+  }
   function vInstalar() {
     var so = sistema(), h = '<button class="back" data-act="volver">‹ Volver</button><header class="stack"><h1>Tener la app en el móvil</h1>' +
       '<p class="muted">Después la encontrará en la pantalla de su móvil con el dibujo de una casa azul y el nombre «Alquileres».</p></header>';
@@ -236,6 +250,7 @@
       if (d.user.fontScale && d.user.fontScale !== S.fs) fijarTam(d.user.fontScale, false);
       try { localStorage.setItem('klyp_cartera', S.cartera); } catch (e) { /* sin almacenamiento */ }
       if (S.screen && S.screen.id && !prop(S.screen.id)) S.screen = null;
+      if (params.has('borrar')) { params.delete('borrar'); history.replaceState(null, '', '/app'); S.tab = 'cuenta'; S.screen = { name: 'borrar-cuenta' }; }
       render(top);
     });
   }
@@ -287,15 +302,16 @@
           '<label class="f">Su correo<input type="email" value="' + esc(i.email) + '" disabled></label>' +
           '<label class="f">Su móvil (si quiere)<small>Para poder entrar también con el móvil.</small><input type="tel" id="invi-tel" inputmode="tel" autocomplete="tel"></label>' +
           '<label class="f">Cree su contraseña<small>Al menos 6 números o letras. Apúntela.</small><input type="password" id="invi-pin" autocomplete="new-password" required minlength="6"></label>' +
-          '<button class="btn primary" type="submit">Crear mi cuenta y entrar</button>') +
+          AVISO_PRIV + '<button class="btn primary" type="submit">Crear mi cuenta y entrar</button>') +
       '</form>';
   }
+  var AVISO_PRIV = '<p class="muted">Al crear la cuenta acepta la <a href="/privacidad" target="_blank" rel="noopener">política de privacidad</a>.</p>';
   function vCrear() {
     return '<header class="stack"><h1>Cree su contraseña</h1><p class="muted">' + esc(S.crear.name) + ' · ' + esc(S.crear.email) + '</p></header>' +
       (S.err ? '<p class="err" role="alert">' + esc(S.err) + '</p>' : '') +
       '<form id="form-crear" class="stack-lg"><label class="f">Contraseña<small>Al menos 6 números o letras. Apúntela.</small>' +
       '<input type="password" id="crear-pin" autocomplete="new-password" required minlength="6"></label>' +
-      '<button class="btn primary" type="submit">Guardar y entrar</button></form>';
+      AVISO_PRIV.replace('Al crear la cuenta', 'Al entrar') + '<button class="btn primary" type="submit">Guardar y entrar</button></form>';
   }
   function vAuth() {
     if (S.auth === 'invitacion' && S.invInfo) return vInvitacion();
@@ -316,6 +332,7 @@
         : '<label class="f">Su correo o su móvil<input type="text" id="auth-tel" autocomplete="username" autocapitalize="none" required></label>') +
       '<label class="f">Clave' + (reg ? '<small>Invéntese una de al menos 6 números o letras y apúntela.</small>' : '') +
       '<input type="password" id="auth-pin" autocomplete="' + (reg ? 'new-password' : 'current-password') + '" required minlength="6"></label>' +
+      (reg ? AVISO_PRIV : '') +
       '<button class="btn primary" type="submit">' + (reg ? 'Crear mi cuenta' : 'Entrar') + '</button></form>' +
       (reg ? '' : '<button class="btn plain" data-act="auth" data-v="olvido">He olvidado mi clave</button>') +
       '<p class="muted">El móvil se queda con la sesión abierta: no tendrá que escribir la clave cada vez.</p>';
@@ -1125,7 +1142,9 @@
       (instalada() ? '' : '<section class="card"><h2>Tener la app en el móvil</h2><p>Póngala en la pantalla de su móvil para abrirla con un solo toque.</p>' +
         '<button class="btn" data-act="ir" data-screen="instalar">Ver cómo hacerlo</button></section>') +
       (d.user.isAdmin ? '<a class="btn" href="/admin">Panel de administración</a>' : '') +
-      '<button class="btn plain" data-act="salir">Cerrar sesión</button>';
+      '<button class="btn plain" data-act="salir">Cerrar sesión</button>' +
+      (d.user.isAdmin ? '' : '<button class="btn danger" data-act="ir" data-screen="borrar-cuenta">Borrar mi cuenta</button>') +
+      '<p class="muted"><a href="/privacidad" target="_blank" rel="noopener">Política de privacidad</a></p>';
     return h;
   }
   /* Invitación nueva, o cambio de permisos de alguien que ya ayuda (s.uid). */
@@ -1166,6 +1185,7 @@
       else if (s && s.name === 'importe') h = vImporte(s);
       else if (s && s.name === 'invitar') h = vInvitar(s);
       else if (s && s.name === 'instalar') h = vInstalar();
+      else if (s && s.name === 'borrar-cuenta') h = vBorrarCuenta();
       else h = { inicio: vInicio, pendiente: vPendiente, facturas: vFacturas, impuestos: vImpuestos, pisos: vPisos, cuenta: vCuenta }[S.tab]();
       tabsBar.hidden = false; appEl.classList.remove('no-tabs');
       tabsEl.style.gridTemplateColumns = 'repeat(' + tabs.length + ',1fr)';
@@ -1577,6 +1597,14 @@
         return api('PUT', '/api/me/fiscal', { name: v('fis-nombre'), nif: v('fis-nif'), series: v('fis-serie'), street: v('fis-calle'), number: v('fis-num'),
           zip: v('fis-cp'), town: v('fis-pob'), city: v('fis-mun'), province: v('fis-prov'), phone: v('fis-tel'), email: v('fis-mail'), iban: v('fis-iban') });
       }, 'Datos fiscales guardados.');
+    } else if (f === 'form-borrar-cuenta') {
+      if (S.busy) return;
+      S.busy = true;
+      api('POST', '/api/me/delete', { pin: document.getElementById('borrar-pin').value }).then(function () {
+        try { localStorage.removeItem('klyp_cartera'); localStorage.removeItem('klyp_no_instalar'); } catch (e) { /* sin almacenamiento */ }
+        S.data = null; S.cartera = null; S.tab = 'inicio'; S.screen = null; S.err = ''; S.auth = 'login';
+        render(true); toast('Su cuenta y todos sus datos se han borrado.');
+      }).catch(fail).then(function () { S.busy = false; });
     } else if (f === 'form-clave') {
       run(function () {
         return api('POST', '/api/password', { current: document.getElementById('clave-actual').value, pin: document.getElementById('clave-nueva').value });

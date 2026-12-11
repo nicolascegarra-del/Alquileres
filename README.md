@@ -137,6 +137,10 @@ Compruebe que quien pide el código es de verdad el titular antes de dárselo. A
 | `ANDROID_PACKAGE` | Opcional. Nombre del paquete de la app de Android (por ejemplo `es.klyp.alquileres`). Ver «App en Google Play». | Solo para Google Play |
 | `ANDROID_SHA256` | Opcional. Huellas SHA-256 de la firma de la app de Android, separadas por comas. | Solo para Google Play |
 | `PLAY_URL` | Opcional. Enlace a la ficha de Google Play. Póngalo solo cuando la app ya esté publicada: entonces la guía de instalación ofrece Google Play a quien usa Android. | Solo para Google Play |
+| `PRIVACY_OWNER` | Nombre o empresa responsable de los datos. Sale en `/privacidad`. | Necesaria para Google Play |
+| `PRIVACY_NIF` | NIF del responsable. | Necesaria para Google Play |
+| `PRIVACY_ADDRESS` | Domicilio del responsable. | Necesaria para Google Play |
+| `PRIVACY_EMAIL` | Correo para temas de privacidad y para pedir el borrado de la cuenta. | Necesaria para Google Play |
 | `TZ` | Zona horaria para calcular "hoy" y los retrasos | `Europe/Madrid` |
 | `PORT` | Puerto | `3000` |
 | `DATA_DIR` | Carpeta de datos | `/data` |
@@ -157,7 +161,15 @@ La app de Android es un «envoltorio» que abre `https://alquileres.klyp.es` a p
 4. Google Play firma la app con su propia clave. En Play Console → **Integridad de la app → Firma de apps** copie la huella **SHA-256** de la «clave de firma de apps» y añádala a `ANDROID_SHA256` separada por una coma de la anterior. Si falta, la app se abre con una barra de dirección arriba.
 5. Cuando la app esté publicada, ponga su enlace en `PLAY_URL` (por ejemplo `https://play.google.com/store/apps/details?id=es.klyp.alquileres`).
 
-Google Play además pide una **política de privacidad** publicada en una dirección web y una forma de **borrar la cuenta** desde la app y desde la web.
+En el formulario de Google Play ponga como política de privacidad `https://alquileres.klyp.es/privacidad` y como dirección para borrar la cuenta `https://alquileres.klyp.es/borrar-cuenta`.
+
+## Privacidad y borrar la cuenta
+
+- **`/privacidad`**: política de privacidad. Explica que el responsable de los datos de las cuentas es quien ofrece la app (variables `PRIVACY_*`) y que, de los datos de inquilinos que apunta cada propietario, el responsable es el propietario y la app solo los guarda por encargo suyo. Mientras falte alguna variable, en su lugar se lee «(pendiente de completar)». **Revise el texto** (sobre todo dónde está el servidor y qué servicios usa) y, si puede, que lo mire un asesor.
+- **`/borrar-cuenta`**: explica cómo borrar la cuenta y lleva a la app.
+- En la app, **Cuenta → Borrar mi cuenta**: pide la clave y borra **al momento y sin vuelta atrás** la cuenta, sus inmuebles, inquilinos, cobros, acuerdos, facturas de suministros y de alquiler (con sus PDF), las invitaciones y el acceso de quienes le ayudan. Antes avisa de que la ley obliga a guardar las facturas emitidas y que las descargue desde Impuestos. Si quien lo borra es un usuario autorizado, solo se borra su cuenta; los alquileres de quien le invitó no se tocan.
+- Las cuentas de administrador no se pueden borrar así.
+- Al crear la cuenta (o la contraseña tras una invitación) se avisa de que se acepta la política de privacidad, con el enlace. También hay enlace en Cuenta y en la página de inicio.
 
 ## Configurar el correo (SMTP)
 

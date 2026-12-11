@@ -7,6 +7,7 @@ import base64
 import calendar
 import hashlib
 import hmac
+import html
 import json
 import os
 import re
@@ -156,6 +157,8 @@ PUBLIC_URL = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
 # App de Android (Google Play). Nombre del paquete y huellas SHA-256 de la firma (separadas por comas).
 ANDROID_PACKAGE = os.environ.get("ANDROID_PACKAGE", "").strip()
 ANDROID_SHA256 = [x.strip().upper() for x in os.environ.get("ANDROID_SHA256", "").split(",") if x.strip()]
+# Responsable de los datos, para la página /privacidad.
+PRIVACY = {k: os.environ.get("PRIVACY_" + k.upper(), "").strip()[:200] for k in ("owner", "nif", "address", "email")}
 # Enlace a la ficha de Google Play. Póngalo solo cuando la app ya esté publicada: la app lo ofrece en Android.
 PLAY_URL = os.environ.get("PLAY_URL", "").strip()
 if not PLAY_URL.startswith("https://play.google.com/"):
@@ -1205,6 +1208,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, out if out is not None else {"ok": True})
             if self.command != "GET":
                 raise ApiError(405, "Método no permitido.")
+            if path in ("/privacidad", "/borrar-cuenta"):
+                return self.legal_page(path)
             if path.startswith("/factura/"):
                 return self.bill(path)
             return self.static(path)
@@ -1357,6 +1362,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, "Tamaño de texto no válido.")
             con.execute("UPDATE users SET font_scale=? WHERE id=?", (fs, user["id"]))
             return None
+        if r == "me" and seg[1:] == ["delete"] and m == "POST":
+            return self.delete_account(con, user, data)
         if r == "password" and m == "POST":
             pin = str(data.get("pin") or "")
             if not check_pin(str(data.get("current") or ""), user["pass_hash"]):
@@ -2597,6 +2604,30 @@ class Handler(BaseHTTPRequestHandler):
                 pass
         return {"properties": 0 if mode == "todo" else len(props), "contracts": 0 if mode == "todo" else len(cids)}
 
+    def delete_account(self, con, user, data):
+        """El propio usuario borra su cuenta y todo lo suyo, al momento y sin vuelta atrás."""
+        if is_admin(user):
+            raise ApiError(400, "Las cuentas de administrador no se pueden borrar desde aquí.")
+        if not check_pin(str(data.get("pin") or ""), user["pass_hash"]):
+            raise ApiError(400, "La clave no es correcta.")
+        uid = user["id"]
+        self.wipe_user(con, uid, {"mode": "todo", "confirm": (user["email"] or user["phone"]).lower()})
+        files = [r["file"] for r in con.execute("SELECT file FROM rent_invoices WHERE owner_id=?", (uid,))]
+        con.execute("DELETE FROM rent_invoices WHERE owner_id=?", (uid,))
+        for t in ("sessions", "resets", "activations"):
+            con.execute(f"DELETE FROM {t} WHERE user_id=?", (uid,))
+        con.execute("DELETE FROM members WHERE owner_id=? OR user_id=?", (uid, uid))
+        con.execute("DELETE FROM invites WHERE owner_id=?", (uid,))
+        con.execute("DELETE FROM users WHERE id=?", (uid,))
+        con.commit()
+        for f in files:
+            try:
+                os.remove(os.path.join(UPLOADS, f))
+            except OSError:
+                pass
+        self.set_cookie("", 0)
+        return None
+
     def admin_templates(self, con, m, seg, data):
         if m == "GET" and not seg:
             out = []
@@ -2709,6 +2740,63 @@ class Handler(BaseHTTPRequestHandler):
             self.send_bytes(200, f.read(), "application/pdf", [
                 ("Cache-Control", "private, max-age=3600"), ("Content-Disposition", 'inline; filename="factura.pdf"'),
                 ("X-Robots-Tag", "noindex")])
+
+    def legal_page(self, path):
+        """Páginas públicas que pide Google Play: política de privacidad y cómo borrar la cuenta."""
+        e = lambda x: html.escape(x, quote=True)
+        falta = '<i>(pendiente de completar)</i>'
+        owner = e(PRIVACY["owner"]) if PRIVACY["owner"] else falta
+        nif = e(PRIVACY["nif"]) if PRIVACY["nif"] else falta
+        addr = e(PRIVACY["address"]) if PRIVACY["address"] else falta
+        mail = (f'<a href="mailto:{e(PRIVACY["email"])}">{e(PRIVACY["email"])}</a>') if PRIVACY["email"] else falta
+        borrar = ("<ol><li>Entre en la app con su correo o móvil y su clave.</li>"
+                  "<li>Vaya a la pestaña <b>Cuenta</b> y, al final, pulse <b>Borrar mi cuenta</b>.</li>"
+                  "<li>Escriba su clave y pulse <b>Borrar mi cuenta para siempre</b>.</li></ol>"
+                  "<p>Se borran al momento y para siempre: su cuenta, sus inmuebles, inquilinos, cobros, acuerdos de pago, "
+                  "facturas de suministros y facturas de alquiler (también los PDF). No se guarda ninguna copia, salvo en las "
+                  "copias de seguridad del servidor, que se sustituyen por otras nuevas con el tiempo.</p>"
+                  f"<p>Si no puede entrar en la app, escriba a {mail} desde el correo de su cuenta y la borraremos en un plazo máximo de 30 días.</p>")
+        if path == "/borrar-cuenta":
+            title = "Borrar mi cuenta"
+            body = (f"<h1>Borrar mi cuenta de KLYP Alquileres</h1>{borrar}"
+                    '<a class="btn primary" href="/app?borrar" style="max-width:340px">Entrar para borrar mi cuenta</a>')
+        else:
+            title = "Política de privacidad"
+            body = f"""<h1>Política de privacidad</h1>
+<p class="muted">KLYP Alquileres · Última actualización: diciembre de 2026</p>
+<h2>Quién es el responsable</h2>
+<p>{owner}, NIF {nif}, con domicilio en {addr}. Contacto: {mail}.</p>
+<h2>Qué datos guardamos y para qué</h2>
+<ul>
+<li><b>Los datos de su cuenta</b>: nombre, correo o móvil y su clave (guardada cifrada, nadie puede leerla). Sirven para que pueda entrar y para avisarle por correo. La base legal es el contrato de uso de la app que acepta al registrarse.</li>
+<li><b>Los datos que usted apunta</b>: inmuebles, inquilinos (nombre, teléfono, correo, NIF, dirección), rentas, cobros, acuerdos de pago, facturas de suministros y facturas de alquiler, y sus datos fiscales si los añade. De estos datos <b>el responsable es usted</b>, como propietario. Nosotros solo los guardamos y los mostramos por encargo suyo (encargado del tratamiento) y no los usamos para nada más.</li>
+<li><b>Datos técnicos</b>: la fecha de su último acceso y una cookie para mantener la sesión abierta. No usamos cookies de publicidad ni de seguimiento.</li>
+</ul>
+<h2>Con quién se comparten</h2>
+<ul>
+<li>El servidor donde se guardan los datos está en la Unión Europea.</li>
+<li>Si usa la lectura automática de facturas, el documento se envía al servicio de inteligencia artificial configurado (Google, OpenAI o Anthropic) solo para leer los importes y fechas.</li>
+<li>Los correos se envían a través de nuestro proveedor de correo.</li>
+<li>La letra de la app se descarga de Google Fonts.</li>
+<li>Las personas a las que usted invite verán los datos de los apartados que usted les permita.</li>
+</ul>
+<p>No vendemos ni cedemos sus datos a nadie más.</p>
+<h2>Cuánto tiempo se guardan</h2>
+<p>Mientras tenga la cuenta. Si la borra, se borra todo al momento. Recuerde que la ley le obliga a conservar las facturas que emita durante varios años: descárguelas antes de borrar la cuenta.</p>
+<h2>Sus derechos</h2>
+<p>Puede pedir ver, corregir, llevarse o borrar sus datos, u oponerse a su uso, escribiendo a {mail}. Si no queda satisfecho, puede reclamar ante la Agencia Española de Protección de Datos (www.aepd.es).</p>
+<h2>Cómo borrar su cuenta</h2>
+{borrar}"""
+        doc = f"""<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{title} · KLYP Alquileres</title><meta name="theme-color" content="#2a3f9d">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<link rel="stylesheet" href="/styles.css"></head><body>
+<div class="wide legal"><div class="topbar"><a class="brand" href="/">KLYP Alquileres</a><a class="btn mini" href="/app">Entrar</a></div>
+<article class="card">{body}</article>
+<p class="muted"><a href="/privacidad">Política de privacidad</a> · <a href="/borrar-cuenta">Borrar mi cuenta</a></p></div></body></html>"""
+        self.send_bytes(200, doc.encode("utf-8"), "text/html; charset=utf-8", [("Cache-Control", "no-cache")])
 
     def assetlinks(self):
         """Prueba para Google Play de que la app de Android y esta web son del mismo dueño."""

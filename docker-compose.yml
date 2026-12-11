@@ -15,6 +15,10 @@ services:
       ANDROID_PACKAGE: ${ANDROID_PACKAGE:-}
       ANDROID_SHA256: ${ANDROID_SHA256:-}
       PLAY_URL: ${PLAY_URL:-}
+      PRIVACY_OWNER: ${PRIVACY_OWNER:-}
+      PRIVACY_NIF: ${PRIVACY_NIF:-}
+      PRIVACY_ADDRESS: ${PRIVACY_ADDRESS:-}
+      PRIVACY_EMAIL: ${PRIVACY_EMAIL:-}
     volumes:
       - klyp-data:/data
 
