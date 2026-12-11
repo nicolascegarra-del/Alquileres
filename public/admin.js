@@ -352,4 +352,19 @@
       .catch(function (e) { $('aviso').hidden = false; $('aviso').textContent = e.message; });
   });
   start();
+
+  /* En el móvil las tablas se ven como tarjetas: cada dato lleva delante el nombre de su columna. */
+  function etiquetar() {
+    document.querySelectorAll('.tablewrap table').forEach(function (t) {
+      var hs = Array.prototype.map.call(t.querySelectorAll('thead th'), function (th) { return th.textContent.trim(); });
+      t.querySelectorAll('tbody tr').forEach(function (tr) {
+        Array.prototype.forEach.call(tr.children, function (td, i) { if (!td.hasAttribute('colspan')) td.setAttribute('data-label', hs[i] || ''); });
+      });
+    });
+  }
+  var pendienteEtiquetar = null;
+  new MutationObserver(function () {
+    if (pendienteEtiquetar) return;
+    pendienteEtiquetar = setTimeout(function () { pendienteEtiquetar = null; etiquetar(); }, 30);
+  }).observe(document.body, { childList: true, subtree: true });
 })();

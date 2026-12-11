@@ -971,12 +971,49 @@
     return '<button class="back" data-act="volver">‹ Volver</button><header class="stack"><h1>Subida del IPC</h1>' +
       '<p class="muted">' + esc(nom(p)) + ' · ' + esc(c.tenant) + ' · paga ' + eur(c.rent) + ' al mes</p></header>' +
       (r ? '<p class="msg">Ya hay una subida programada del ' + String(r.pct).replace('.', ',') + ' %: pagará ' + eur(r.rent) + ' desde ' + mes(r.fromYm) + '. Si guarda otra, la sustituye.</p>' : '') +
-      '<form id="form-ipc" class="stack-lg">' +
-      '<label class="f">Porcentaje de subida (%)<small>Por ejemplo 2,8.</small><input type="text" id="ipc-pct" inputmode="decimal" maxlength="6" required></label>' +
-      '<label class="f">¿Desde qué fecha se aplica?<small>La renta sube sola desde la mensualidad de ese mes. Los meses anteriores no cambian.</small>' +
-      '<input type="date" id="ipc-fecha" required></label>' +
+      '<form id="form-ipc" class="stack-lg" data-renta="' + c.rent + '">' +
+      '<div id="ipc-sug">' + sugerenciaIpc() + '</div>' +
+      '<label class="f">Porcentaje de subida (%)<small>Por ejemplo 2,8.</small><input type="text" id="ipc-pct" inputmode="decimal" maxlength="6" required autocomplete="off"></label>' +
+      '<label class="f">¿Desde qué fecha se aplica?<small>Le proponemos el aniversario del contrato, que es cuando suele tocar. La renta sube desde la mensualidad de ese mes; los anteriores no cambian.</small>' +
+      '<input type="date" id="ipc-fecha" required value="' + aniversario(c) + '"></label>' +
+      '<p class="msg" id="ipc-prev">Escriba el porcentaje y aquí verá la renta nueva.</p>' +
       '<button class="btn primary" type="submit">Guardar la subida</button></form>' +
       (r ? '<button class="btn plain" data-act="quitar-ipc" data-id="' + p.id + '" data-cid="' + c.id + '">Quitar la subida programada</button>' : '');
+  }
+
+  /* Próximo aniversario del contrato (a partir del mes que viene), para proponerlo como fecha de la subida. */
+  function aniversario(c) {
+    var a = c.startDate.split('-').map(Number), h = hoy(), d = Math.min(a[2], 28), y = h.y;
+    if (y * 12 + a[1] - 1 <= h.ym) y++;
+    if (c.endDate && y + '-' + (a[1] < 10 ? '0' : '') + a[1] > c.endDate.slice(0, 7)) return '';
+    return y + '-' + (a[1] < 10 ? '0' : '') + a[1] + '-' + (d < 10 ? '0' : '') + d;
+  }
+  /* Último IPC publicado por el INE (el mismo que usa la calculadora pública). */
+  function sugerenciaIpc() {
+    if (!S.ipc) {
+      if (!S.ipcPide) {
+        S.ipcPide = true;
+        fetch('/api/ipc').then(function (r) { return r.json(); }).then(function (d) {
+          S.ipc = d; var el = document.getElementById('ipc-sug'); if (el) el.innerHTML = sugerenciaIpc();
+        }).catch(function () { });
+      }
+      return '';
+    }
+    var u = S.ipc.months && S.ipc.months[0];
+    if (!u) return '';
+    var a = u.ym.split('-');
+    return '<section class="card ipc-sug"><p class="muted">Último IPC publicado por el INE</p>' +
+      '<p><b>' + MESES[Number(a[1]) - 1] + ' de ' + a[0] + ': ' + String(u.pct).replace('.', ',') + ' %</b></p>' +
+      '<button class="btn" type="button" data-act="usar-ipc" data-v="' + u.pct + '">Usar este porcentaje</button>' +
+      '<p class="muted">Mire en su contrato qué índice se aplica. En viviendas con contrato desde el 26 de mayo de 2023 puede corresponder otro índice (el IRAV): ante la duda, consulte a su asesor.</p></section>';
+  }
+  function previaIpc() {
+    var f = document.getElementById('form-ipc'), out = document.getElementById('ipc-prev');
+    if (!f || !out) return;
+    var renta = Number(f.getAttribute('data-renta')), pct = leerNum(document.getElementById('ipc-pct').value), fe = document.getElementById('ipc-fecha').value;
+    if (!pct) { out.textContent = 'Escriba el porcentaje y aquí verá la renta nueva.'; return; }
+    var nueva = Math.round(renta * (1 + pct / 100) * 100) / 100, dif = Math.round((nueva - renta) * 100) / 100;
+    out.innerHTML = 'Pagará <b>' + eur(nueva) + '</b> al mes' + (fe ? ' desde ' + mes(ymDe(fe)) : '') + ' (' + (dif >= 0 ? 'sube ' : 'baja ') + eur(Math.abs(dif)) + ').';
   }
 
   function vFinContrato(sc) {
@@ -1637,6 +1674,7 @@
       S.confirm = null;
       run(function () { return api('DELETE', '/api/agreements/' + b.getAttribute('data-aid')).then(function () { S.screen = { name: 'piso', id: id }; }); }, 'Acuerdo anulado.');
     }
+    else if (act === 'usar-ipc') { var ip = document.getElementById('ipc-pct'); ip.value = String(b.getAttribute('data-v')).replace('.', ','); previaIpc(); ip.focus(); }
     else if (act === 'cuenta-sec') go({ name: 'cuenta-sec', sec: b.getAttribute('data-v') });
     else if (act === 'paso-ir') irPaso(Number(b.getAttribute('data-v')));
     else if (act === 'envio') { S.envio = id || null; render(false); }
@@ -1711,7 +1749,8 @@
       S.cliBusca = ev.target.value; var pos = ev.target.selectionStart; render(false);
       var el = document.getElementById('cli-busca'); if (el) { el.focus(); el.setSelectionRange(pos, pos); } return;
     }
-    if (/^ac-/.test(ev.target.id)) previa(); if (/^con-(renta|iva|irpf)$/.test(ev.target.id)) totalContrato(); if (ev.target.id === 'con-inicio') pasados(); });
+    if (/^ac-/.test(ev.target.id)) previa();
+    if (/^ipc-(pct|fecha)$/.test(ev.target.id)) previaIpc(); if (/^con-(renta|iva|irpf)$/.test(ev.target.id)) totalContrato(); if (ev.target.id === 'con-inicio') pasados(); });
   document.addEventListener('change', function (ev) {
     var t = ev.target;
     if (/^ac-/.test(t.id)) { previa(); return; }
