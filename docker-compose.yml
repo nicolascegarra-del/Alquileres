@@ -12,6 +12,9 @@ services:
       ADMIN_PHONE: ${ADMIN_PHONE:-}
       SUPPORT_CONTACT: ${SUPPORT_CONTACT:-}
       PUBLIC_URL: ${PUBLIC_URL:-}
+      ANDROID_PACKAGE: ${ANDROID_PACKAGE:-}
+      ANDROID_SHA256: ${ANDROID_SHA256:-}
+      PLAY_URL: ${PLAY_URL:-}
     volumes:
       - klyp-data:/data
 

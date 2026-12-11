@@ -132,6 +132,54 @@
   }
   /* Dirección para los enlaces que se envían: la pública configurada o, si no hay, la actual. */
   function base() { return (S.data && S.data.publicUrl) || location.origin; }
+  /* ---------- tener la app en el móvil ---------- */
+  var pedirInstalar = null; // aviso de instalación de Chrome en Android (un toque para instalar)
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); pedirInstalar = e; if (S.data && !S.screen) render(false); });
+  window.addEventListener('appinstalled', function () { pedirInstalar = null; if (S.data) render(false); });
+  function instalada() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true ||
+      document.referrer.indexOf('android-app://') === 0;
+  }
+  function sistema() {
+    var ua = navigator.userAgent;
+    if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'ios';
+    if (/Android/.test(ua)) return 'android';
+    return 'otro';
+  }
+  function avisoInstalarOculto() { try { return localStorage.getItem('klyp_no_instalar') === '1'; } catch (e) { return false; } }
+  /* Recuadro en Inicio para quien aún usa la app desde el navegador del móvil. */
+  function avisoInstalar() {
+    if (instalada() || sistema() === 'otro' || avisoInstalarOculto()) return '';
+    return '<section class="card instalar-aviso"><h2>Tenga la app en la pantalla de su móvil</h2>' +
+      '<p>Así la abre con un solo toque, como cualquier otra aplicación.</p>' +
+      '<div class="btn-row"><button class="btn primary" data-act="ir" data-screen="instalar">Ver cómo</button>' +
+      '<button class="btn plain" data-act="no-instalar">Ahora no</button></div></section>';
+  }
+  var ICO_COMPARTIR = '<svg class="paso-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M6 11H5v10h14V11h-1"/></svg>';
+  var ICO_ANADIR = '<svg class="paso-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M12 8v8M8 12h8"/></svg>';
+  var ICO_PUNTOS = '<svg class="paso-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5.5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="18.5" r="1.4"/></svg>';
+  function paso(n, ico, txt) { return '<li class="paso"><span class="paso-n">' + n + '</span>' + (ico || '') + '<span>' + txt + '</span></li>'; }
+  function vInstalar() {
+    var so = sistema(), h = '<button class="back" data-act="volver">‹ Volver</button><header class="stack"><h1>Tener la app en el móvil</h1>' +
+      '<p class="muted">Después la encontrará en la pantalla de su móvil con el dibujo de una casa azul y el nombre «Alquileres».</p></header>';
+    if (instalada()) return h + '<section class="card"><p><b>Ya está usando la app instalada.</b> No tiene que hacer nada más.</p></section>';
+    var ios = '<section class="card"><h2>En iPhone o iPad</h2><ol class="pasos">' +
+      paso(1, '', 'Abra esta página en <b>Safari</b> (la brújula azul).') +
+      paso(2, ICO_COMPARTIR, 'Pulse el botón <b>Compartir</b>: un cuadrado con una flecha hacia arriba. Está abajo en el centro, o arriba a la derecha en el iPad.') +
+      paso(3, ICO_ANADIR, 'Baje un poco en la lista y pulse <b>«Añadir a pantalla de inicio»</b>.') +
+      paso(4, '', 'Pulse <b>«Añadir»</b>, arriba a la derecha.') +
+      '</ol><p class="muted">Si no ve la opción, pulse antes en «Editar acciones» al final de la lista y actívela.</p></section>';
+    var android = '<section class="card"><h2>En Android</h2>' +
+      (S.data.playUrl ? '<p>Descárguela gratis de Google Play, como cualquier otra aplicación:</p><a class="btn primary" href="' + esc(S.data.playUrl) + '" target="_blank" rel="noopener">Abrir Google Play</a>' +
+        '<p class="muted">Después entre con el mismo correo y clave de siempre.</p>' :
+        (pedirInstalar ? '<p>Pulse este botón y luego «Instalar»:</p><button class="btn primary" data-act="instalar-ya">Instalar la app</button><p class="muted">Si no funciona, siga estos pasos:</p>' : '') +
+        '<ol class="pasos">' +
+        paso(1, '', 'Abra esta página en <b>Chrome</b>.') +
+        paso(2, ICO_PUNTOS, 'Pulse los <b>tres puntos</b> de arriba a la derecha.') +
+        paso(3, ICO_ANADIR, 'Pulse <b>«Instalar aplicación»</b> o <b>«Añadir a pantalla de inicio»</b>.') +
+        paso(4, '', 'Pulse <b>«Instalar»</b> para confirmar.') + '</ol>') + '</section>';
+    return h + (so === 'android' ? android + ios : ios + android);
+  }
   function telLimpio(t) { var d = String(t).replace(/\D/g, ''); return d.length === 9 ? '34' + d : d; }
   function tipo(u) { return TIPOS[u.kind] || u.label; }
   function sinPagar(pid) { return S.data.utilities.filter(function (u) { return !u.paidOn && !u.agreementId && (!pid || u.propertyId === pid); }); }
@@ -300,7 +348,7 @@
     var h = hoy(), r = rango(), ps = S.data.properties, prev = 0, cob = 0, efe = 0, ban = 0, otro = 0, venc = 0, acu = 0;
     var head = '<header class="stack"><h1>Inicio</h1>' +
       (S.data.carteras.length > 1 ? '<p class="muted">Alquileres de ' + esc(S.data.cartera.ownerName) + '</p>' : '') + '</header>';
-    if (!ps.length) return head + vacio();
+    if (!ps.length) return head + avisoInstalar() + vacio();
     ps.forEach(function (p) {
       p.months.forEach(function (mo) {
         if (mo.ym < r[0] || mo.ym > r[1] || mo.agreementId) return;
@@ -331,7 +379,7 @@
     var pend = Math.max(0, prev - cob), pct = prev ? Math.min(100, Math.round(cob / prev * 100)) : 0;
     var titulo = S.periodo === '3m' ? 'De ' + mes(r[0]) + ' a ' + mes(r[1]) : S.periodo === 'anio' ? 'Año ' + h.y + ' hasta hoy' : mes(h.ym, true) + ' ' + h.y;
     var kv = function (k, v, cls) { return '<div class="kv"><span>' + k + '</span><b class="r' + (cls ? ' ' + cls : '') + '">' + eur(v) + '</b></div>'; };
-    return head +
+    return head + avisoInstalar() +
       '<div class="seg seg3">' + [['mes', 'Este mes'], ['3m', 'Últimos 3 meses'], ['anio', 'Año en curso']].map(function (o) {
         return '<button data-act="periodo" data-v="' + o[0] + '" aria-pressed="' + (S.periodo === o[0]) + '">' + o[1] + '</button>';
       }).join('') + '</div>' +
@@ -1074,8 +1122,8 @@
       '<label class="f">Clave actual<input type="password" id="clave-actual" autocomplete="current-password" required></label>' +
       '<label class="f">Clave nueva<small>Al menos 6 números o letras.</small><input type="password" id="clave-nueva" autocomplete="new-password" required minlength="6"></label>' +
       '<button class="btn" type="submit">Cambiar la clave</button></form></section>' +
-      '<section class="card"><h2>Tener la app en el móvil</h2><p><b>iPhone:</b> en Safari, pulse Compartir y luego «Añadir a pantalla de inicio».</p>' +
-      '<p><b>Android:</b> en Chrome, pulse los tres puntos y luego «Instalar aplicación».</p></section>' +
+      (instalada() ? '' : '<section class="card"><h2>Tener la app en el móvil</h2><p>Póngala en la pantalla de su móvil para abrirla con un solo toque.</p>' +
+        '<button class="btn" data-act="ir" data-screen="instalar">Ver cómo hacerlo</button></section>') +
       (d.user.isAdmin ? '<a class="btn" href="/admin">Panel de administración</a>' : '') +
       '<button class="btn plain" data-act="salir">Cerrar sesión</button>';
     return h;
@@ -1117,6 +1165,7 @@
       else if (s && s.name === 'acuerdo') h = vAcuerdo(s);
       else if (s && s.name === 'importe') h = vImporte(s);
       else if (s && s.name === 'invitar') h = vInvitar(s);
+      else if (s && s.name === 'instalar') h = vInstalar();
       else h = { inicio: vInicio, pendiente: vPendiente, facturas: vFacturas, impuestos: vImpuestos, pisos: vPisos, cuenta: vCuenta }[S.tab]();
       tabsBar.hidden = false; appEl.classList.remove('no-tabs');
       tabsEl.style.gridTemplateColumns = 'repeat(' + tabs.length + ',1fr)';
@@ -1154,6 +1203,14 @@
     else if (act === 'editar-contrato') go({ name: 'form-contrato', id: id, cid: cid });
     else if (act === 'ipc') go({ name: 'form-ipc', id: id, cid: cid });
     else if (act === 'ir') go({ name: b.getAttribute('data-screen') });
+    else if (act === 'no-instalar') {
+      try { localStorage.setItem('klyp_no_instalar', '1'); } catch (e) { /* sin almacenamiento */ }
+      toast('De acuerdo. Lo tiene en Cuenta cuando quiera.'); render(false);
+    }
+    else if (act === 'instalar-ya' && pedirInstalar) {
+      var pi = pedirInstalar; pedirInstalar = null;
+      pi.prompt(); pi.userChoice.then(function () { render(false); }).catch(function () { });
+    }
     else if (act === 'permisos') go({ name: 'invitar', uid: Number(b.getAttribute('data-uid')) });
     else if (act === 'volver') {
       if (S.screen && S.screen.from !== undefined) go(S.screen.from);

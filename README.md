@@ -134,9 +134,30 @@ Compruebe que quien pide el código es de verdad el titular antes de dárselo. A
 | `PUBLIC_URL` | Dirección pública de la app. Se usa en los enlaces de facturas e invitaciones que se envían por WhatsApp o correo. | `https://alquileres.klyp.es` |
 | `ADMIN_PHONE` | Opcional. Móvil (o móviles separados por comas) de quien administra. La cuenta registrada con ese móvil ve `/admin`. El administrador también se puede crear con correo (`crear-admin`). | Opcional |
 | `SUPPORT_CONTACT` | Texto con la forma de contactar con usted (por ejemplo `WhatsApp 600 123 456`). Se muestra en «He olvidado mi clave». | Recomendable ponerla |
+| `ANDROID_PACKAGE` | Opcional. Nombre del paquete de la app de Android (por ejemplo `es.klyp.alquileres`). Ver «App en Google Play». | Solo para Google Play |
+| `ANDROID_SHA256` | Opcional. Huellas SHA-256 de la firma de la app de Android, separadas por comas. | Solo para Google Play |
+| `PLAY_URL` | Opcional. Enlace a la ficha de Google Play. Póngalo solo cuando la app ya esté publicada: entonces la guía de instalación ofrece Google Play a quien usa Android. | Solo para Google Play |
 | `TZ` | Zona horaria para calcular "hoy" y los retrasos | `Europe/Madrid` |
 | `PORT` | Puerto | `3000` |
 | `DATA_DIR` | Carpeta de datos | `/data` |
+
+## Tener la app en el móvil
+
+- Quien entra desde el navegador del móvil ve en **Inicio** un recuadro «Tenga la app en la pantalla de su móvil» con los botones «Ver cómo» y «Ahora no». Si pulsa «Ahora no», no vuelve a salir en ese móvil; la guía sigue en **Cuenta → Tener la app en el móvil**.
+- La guía explica paso a paso, con dibujos, cómo añadirla en iPhone/iPad (Safari → Compartir → «Añadir a pantalla de inicio») y en Android (Chrome → tres puntos → «Instalar aplicación»). En Android, si el navegador lo permite, sale un botón «Instalar la app» que lo hace de un toque.
+- Si la app ya está instalada (o se abre desde la app de Google Play), no se muestra nada de esto.
+
+## App en Google Play
+
+La app de Android es un «envoltorio» que abre `https://alquileres.klyp.es` a pantalla completa. Los cambios de la web llegan solos a la app: no hay que volver a subirla a Google Play salvo que cambie el icono o el nombre.
+
+1. Entre en https://www.pwabuilder.com, escriba la dirección de la app y pulse **Package for stores → Android**. Ponga un nombre de paquete (por ejemplo `es.klyp.alquileres`, no se puede cambiar después) y descargue el ZIP. Dentro vienen el fichero `.aab` para subir a Google Play, la clave de firma (**guárdela en un sitio seguro: sin ella no se pueden publicar actualizaciones**) y un `assetlinks.json`.
+2. En Coolify añada `ANDROID_PACKAGE` con el nombre del paquete y `ANDROID_SHA256` con la huella que aparece en ese `assetlinks.json`. Vuelva a desplegar y compruebe que `https://alquileres.klyp.es/.well-known/assetlinks.json` muestra esos datos.
+3. Cree la cuenta de desarrollador en https://play.google.com/console (25 $, una sola vez) y suba el `.aab`.
+4. Google Play firma la app con su propia clave. En Play Console → **Integridad de la app → Firma de apps** copie la huella **SHA-256** de la «clave de firma de apps» y añádala a `ANDROID_SHA256` separada por una coma de la anterior. Si falta, la app se abre con una barra de dirección arriba.
+5. Cuando la app esté publicada, ponga su enlace en `PLAY_URL` (por ejemplo `https://play.google.com/store/apps/details?id=es.klyp.alquileres`).
+
+Google Play además pide una **política de privacidad** publicada en una dirección web y una forma de **borrar la cuenta** desde la app y desde la web.
 
 ## Configurar el correo (SMTP)
 

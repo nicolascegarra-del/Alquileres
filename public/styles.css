@@ -184,3 +184,11 @@ label.radio small{display:block;color:var(--muted);font-size:.85rem}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.7rem}
 @media (max-width:760px){ .hero{grid-template-columns:1fr} }
 @media (prefers-reduced-motion: no-preference){ .btn,.row,.tab{transition:background-color .15s} }
+
+/* Guía para tener la app en el móvil */
+.pasos{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.75rem}
+.paso{display:flex;align-items:flex-start;gap:.7rem;line-height:1.45}
+.paso-n{flex:none;width:1.9rem;height:1.9rem;border-radius:50%;background:var(--accent);color:var(--accent-fg);display:flex;align-items:center;justify-content:center;font-weight:700}
+.paso-ico{flex:none;width:1.9rem;height:1.9rem;fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.paso-ico circle{fill:var(--accent);stroke:none}
+.instalar-aviso{border-color:var(--accent)}

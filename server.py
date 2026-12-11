@@ -153,6 +153,13 @@ SUPPORT_CONTACT = os.environ.get("SUPPORT_CONTACT", "").strip()[:120]
 # Dirección pública de la app (por ejemplo https://alquileres.klyp.es). Se usa en los enlaces que se envían
 # por WhatsApp o correo; si está vacía, la app usa la dirección desde la que se abre.
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
+# App de Android (Google Play). Nombre del paquete y huellas SHA-256 de la firma (separadas por comas).
+ANDROID_PACKAGE = os.environ.get("ANDROID_PACKAGE", "").strip()
+ANDROID_SHA256 = [x.strip().upper() for x in os.environ.get("ANDROID_SHA256", "").split(",") if x.strip()]
+# Enlace a la ficha de Google Play. Póngalo solo cuando la app ya esté publicada: la app lo ofrece en Android.
+PLAY_URL = os.environ.get("PLAY_URL", "").strip()
+if not PLAY_URL.startswith("https://play.google.com/"):
+    PLAY_URL = ""
 RESET_SECONDS = 24 * 3600
 ACTIVATION_SECONDS = 48 * 3600
 INVITE_SECONDS = 7 * 24 * 3600
@@ -1182,6 +1189,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/healthz":
                 return self.send_bytes(200, b"ok", "text/plain")
+            if path == "/.well-known/assetlinks.json" and self.command == "GET":
+                return self.assetlinks()
             if path == "/api/taxes/zip" and self.command == "GET":
                 return self.taxes_zip()
             if path == "/api/report" and self.command == "GET":
@@ -1826,7 +1835,7 @@ class Handler(BaseHTTPRequestHandler):
                "authorized": is_authorized(con, user),
                "carteras": carteras, "plan": owner_plan(con, owner_id), "properties": props,
                "utilities": utilities, "taxes": not owner["taxes_off"],
-               "templates": {t: dict(zip(("subject", "body"), template(con, t))) for t in CLIENT_TEMPLATES}, "mailReady": smtp_ready(smtp_config(con)), "aiReady": ai_ready(ai_config(con)), "publicUrl": PUBLIC_URL, "helpers": [], "invites": []}
+               "templates": {t: dict(zip(("subject", "body"), template(con, t))) for t in CLIENT_TEMPLATES}, "mailReady": smtp_ready(smtp_config(con)), "aiReady": ai_ready(ai_config(con)), "publicUrl": PUBLIC_URL, "playUrl": PLAY_URL, "helpers": [], "invites": []}
         if role == "owner":
             out["fiscal"] = dict({"name": owner["fiscal_name"], "nif": owner["fiscal_nif"], "series": owner["invoice_series"] or "A"},
                                  **{k: owner["fiscal_" + k] for k in FISCAL})
@@ -2700,6 +2709,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_bytes(200, f.read(), "application/pdf", [
                 ("Cache-Control", "private, max-age=3600"), ("Content-Disposition", 'inline; filename="factura.pdf"'),
                 ("X-Robots-Tag", "noindex")])
+
+    def assetlinks(self):
+        """Prueba para Google Play de que la app de Android y esta web son del mismo dueño."""
+        if not (ANDROID_PACKAGE and ANDROID_SHA256):
+            return self.send_bytes(404, "No encontrado".encode("utf-8"), "text/plain; charset=utf-8")
+        body = [{"relation": ["delegate_permission/common.handle_all_urls"],
+                 "target": {"namespace": "android_app", "package_name": ANDROID_PACKAGE,
+                            "sha256_cert_fingerprints": ANDROID_SHA256}}]
+        self.send_bytes(200, json.dumps(body).encode("utf-8"), "application/json", [("Cache-Control", "max-age=3600")])
 
     def static(self, path):
         rel = {"/": "index.html", "/app": "app.html", "/admin": "admin.html"}.get(path, path.lstrip("/"))
