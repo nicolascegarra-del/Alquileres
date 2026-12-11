@@ -267,7 +267,8 @@ table .btn{border-radius:999px}
 /* Arreglos de facilidad de uso */
 /* Los importes nunca se parten en dos líneas; en las cifras grandes, la letra se reduce si no cabe. */
 .summary .big{white-space:nowrap;font-size:min(2rem, 8.2vw)}
-.row .amt,.kv b,.kv .r,.owe b,.phone{white-space:nowrap}
+.row .amt,.kv > b,.kv .r,.owe b,.phone{white-space:nowrap}
+.kv > span .pill{white-space:normal}
 .cifras > div{min-width:0}
 /* Con el texto grande, las parejas de botones van una debajo de otra */
 .fs-big .btn-row{grid-template-columns:minmax(0,1fr)}

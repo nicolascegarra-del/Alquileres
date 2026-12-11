@@ -295,7 +295,7 @@
         '<h2>' + esc(p.name) + '</h2><p class="price">' + esc(p.price) + '</p>' + (p.priceYear ? '<p class="muted">o ' + esc(p.priceYear) + '</p>' : '') +
         lineasPlan(p) +
         (actual ? '<p class="pill none">Su plan actual</p>' : prueba ? '<p class="pill warn">Lo está probando gratis</p>' : '') +
-        (dueno && !actual && !(req && req.planId === p.id) ? '<button class="btn' + (p.id === destaca ? ' primary' : '') + '" data-act="pedir-plan" data-id="' + p.id + '">Quiero el plan ' + esc(p.name) + '</button>' : '') +
+        (dueno && !actual && !(req && req.planId === p.id) ? '<button class="btn' + (p.id === destaca ? ' primary' : '') + '" data-act="pedir-plan" data-id="' + p.id + '">' + (d.plans.indexOf(p) < d.plans.map(function (x) { return x.id; }).indexOf(propio) ? 'Pasar al plan ' : 'Quiero el plan ') + esc(p.name) + '</button>' : '') +
         '</section>';
     }).join('');
     return h;
@@ -353,7 +353,7 @@
   }
   function vInstalar() {
     var so = sistema(), h = '<button class="back" data-act="volver">‹ Volver</button><header class="stack"><h1>Tener la app en el móvil</h1>' +
-      '<p class="muted">Después la encontrará en la pantalla de su móvil con el dibujo de una casa azul y el nombre «Alquileres».</p></header>';
+      '<p class="muted">Después la encontrará en la pantalla de su móvil con el icono azul de la <b>K</b> y el nombre «Kobro».</p></header>';
     if (instalada()) return h + '<section class="card"><p><b>Ya está usando la app instalada.</b> No tiene que hacer nada más.</p></section>';
     var ios = '<section class="card"><h2>En iPhone o iPad</h2><ol class="pasos">' +
       paso(1, '', 'Abra esta página en <b>Safari</b> (la brújula azul).') +
@@ -1145,7 +1145,7 @@
         '<label class="btn">' + (S.pages.length ? 'Hacer foto de otra página' : 'Hacer una foto') + '<input type="file" id="fac-foto" accept="image/*" capture="environment" hidden></label></section>' +
         '<button class="btn primary" data-act="fac-siguiente">Siguiente' + (S.data.aiReady ? ': leer los datos' : '') + ' ›</button>';
     }
-    return '<button class="back" data-act="fac-atras">‹ Atrás</button><header class="stack"><h1>Subir una factura</h1><p class="muted">Paso 2 de 2: los datos</p></header>' +
+    return '<button class="back" data-act="fac-atras">‹ Volver</button><header class="stack"><h1>Subir una factura</h1><p class="muted">Paso 2 de 2: los datos</p></header>' +
       (F.ia ? '<p class="msg">Datos leídos con ' + esc(F.ia.provider) + (F.ia.company ? ' · ' + esc(F.ia.company) : '') + (F.ia.period ? ' · periodo ' + esc(F.ia.period) : '') +
         '. <b>Revíselos con la factura antes de guardar.</b></p>' : '') +
       (F.iaError ? '<p class="err">No se ha podido leer con IA: ' + esc(F.iaError) + ' Rellene los datos a mano.</p>' : '') +
