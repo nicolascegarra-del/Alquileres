@@ -156,3 +156,16 @@
 .l-faq summary{font-weight:700;font-size:1.1rem;cursor:pointer}
 .l-faq details p{margin-top:.7rem;color:var(--muted)}
 .l-hero .l-pro-mock{justify-self:center;width:min(420px,100%)}
+
+/* Selector Particulares / Gestorías */
+.l-aud{display:inline-flex;background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px}
+.l-aud a{padding:.45rem 1rem;border-radius:999px;text-decoration:none;color:var(--muted);font-weight:700;font-size:.92rem;white-space:nowrap}
+.l-aud a[aria-current="page"]{background:var(--surface);color:var(--accent);box-shadow:0 1px 3px rgba(24,32,47,.12)}
+.l-aud a:hover{color:var(--accent)}
+.l-otro{margin-top:2.2rem;margin-bottom:0;font-size:1rem}
+.l-otro a{font-weight:700;white-space:nowrap}
+@media (max-width:860px){
+  .l-top-in{flex-wrap:wrap;row-gap:.5rem;padding-top:.5rem;padding-bottom:.5rem;min-height:0}
+  .l-aud{order:3;width:100%}
+  .l-aud a{flex:1;text-align:center;padding:.5rem .4rem}
+}
