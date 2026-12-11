@@ -1,4 +1,4 @@
-/* KLYP Alquileres: aplicación del propietario. */
+/* Kobro: aplicación del propietario. */
 (function () {
   'use strict';
 
@@ -175,7 +175,7 @@
     if (pl.trialUntil) h += '<p class="msg">Está probando gratis el plan <b>' + esc(pl.name) + '</b> hasta el ' + fecha(pl.trialUntil) + '. Después pasará al plan ' + esc(pl.ownPlan) + ' sin perder nada.</p>';
     if (!dueno) h += '<p class="msg">Los planes los elige ' + esc(d.cartera.ownerName) + '. Dígale que mejore su plan si necesita esto.</p>';
     if (req && dueno) {
-      h += '<section class="card"><h2>Ha pedido el plan ' + esc(nomPlan(req.planId)) + '</h2><p>Lo pidió el ' + fecha(req.date) + '. KLYP se pondrá en contacto con usted para activarlo.</p>' +
+      h += '<section class="card"><h2>Ha pedido el plan ' + esc(nomPlan(req.planId)) + '</h2><p>Lo pidió el ' + fecha(req.date) + '. Kobro se pondrá en contacto con usted para activarlo.</p>' +
         '<button class="btn plain" data-act="anular-plan">Anular la petición</button></section>';
     }
     h += d.plans.map(function (p) {
@@ -339,7 +339,7 @@
   function vOlvido() {
     return '<button class="back" data-act="auth" data-v="login">‹ Volver a Entrar</button>' +
       '<header class="stack"><h1>He olvidado mi clave</h1></header>' +
-      '<section class="card"><p><b>1.</b> Pida un código de recuperación a KLYP' + (S.support ? ': <b>' + esc(S.support) + '</b>' : '') + '.</p>' +
+      '<section class="card"><p><b>1.</b> Pida un código de recuperación a Kobro' + (S.support ? ': <b>' + esc(S.support) + '</b>' : '') + '.</p>' +
       '<p><b>2.</b> Escríbalo aquí con su correo o su móvil y elija una clave nueva.</p></section>' +
       (S.err ? '<p class="err" role="alert">' + esc(S.err) + '</p>' : '') +
       '<form id="form-olvido" class="stack-lg">' +
@@ -388,7 +388,7 @@
     if (S.auth === 'olvido') return vOlvido();
     if (S.auth === 'revisar') return vRevisar();
     var reg = S.auth === 'registro';
-    return '<header class="stack"><h1>KLYP Alquileres</h1><p class="muted">Lleve la cuenta de sus alquileres desde el móvil.</p></header>' +
+    return '<header class="stack auth-logo"><h1>Kobro</h1><p class="kb-by">by KLYP</p><p class="muted">Lleve la cuenta de sus alquileres desde el móvil.</p></header>' +
       '<div class="seg"><button data-act="auth" data-v="login" aria-pressed="' + !reg + '">Entrar</button>' +
       '<button data-act="auth" data-v="registro" aria-pressed="' + reg + '">Crear cuenta</button></div>' +
       (S.err ? '<p class="err" role="alert">' + esc(S.err) + '</p>' : '') +
@@ -1169,7 +1169,7 @@
         '<div class="kv"><span>Inmuebles</span><b class="r">' + d.properties.length + (pl.maxProperties == null ? ' (sin límite)' : ' de ' + pl.maxProperties) + '</b></div>' +
         '<div class="kv"><span>Personas que me ayudan</span><b class="r">' + (d.helpers.length + d.invites.length) + (pl.maxHelpers == null ? ' (sin límite)' : ' de ' + pl.maxHelpers) + '</b></div>' +
         (pl.trialUntil ? '<p class="msg">Está probando gratis el plan ' + esc(pl.name) + ' hasta el ' + fecha(pl.trialUntil) + '. Después pasará al plan ' + esc(pl.ownPlan) + ' sin perder nada.</p>' : '') +
-        (d.planRequest ? '<p class="muted">Ha pedido el plan ' + esc(nomPlan(d.planRequest.planId)) + '. KLYP se pondrá en contacto con usted.</p>' : '') +
+        (d.planRequest ? '<p class="muted">Ha pedido el plan ' + esc(nomPlan(d.planRequest.planId)) + '. Kobro se pondrá en contacto con usted.</p>' : '') +
         (d.user.isAdmin ? '' : '<button class="btn" data-act="mejorar">Ver los planes</button>') + '</section>' +
         '<section class="card"><h2>Personas que me ayudan</h2>' +
         (d.helpers.length || d.invites.length ? '' : '<p class="muted">Añada a un hijo o a su gestor y elija qué apartados ve cada uno: por ejemplo, uno revisa los pagos y otro sube las facturas. Le llegará un correo para crear su contraseña.</p>') +
@@ -1189,7 +1189,7 @@
       h += '<section class="card"><h2>Usuario autorizado de ' + esc(d.cartera.ownerName) + '</h2>' +
         (PERMS.some(function (x) { return d.cartera.can[x.id]; }) ? '<p>Solo ve los apartados de lo que puede hacer: ' + esc(resumen(d.cartera.can).toLowerCase()) + '.</p>'
           : '<p class="msg">' + esc(d.cartera.ownerName) + ' todavía no le ha dado permiso para ningún apartado.</p>') +
-        (d.authorized ? '<p class="muted">Su cuenta no tiene alquileres propios. Si quiere llevar los suyos, necesita una suscripción: póngase en contacto con KLYP.</p>' : '') + '</section>';
+        (d.authorized ? '<p class="muted">Su cuenta no tiene alquileres propios. Si quiere llevar los suyos, necesita una suscripción: póngase en contacto con Kobro.</p>' : '') + '</section>';
     }
     h += '<section class="card"><h2>Tamaño del texto</h2><p class="muted">Se guarda en su cuenta: lo verá igual en todos sus dispositivos.</p>' +
       '<div class="seg seg4">' + ESCALAS.map(function (x, i) {
@@ -1311,7 +1311,7 @@
     }
     else if (act === 'mejorar') mejorar(b.getAttribute('data-v') || null);
     else if (act === 'pedir-plan') {
-      run(function () { return api('POST', '/api/plan-request', { planId: id }); }, 'Petición enviada. KLYP se pondrá en contacto con usted para activar el plan.')
+      run(function () { return api('POST', '/api/plan-request', { planId: id }); }, 'Petición enviada. Kobro se pondrá en contacto con usted para activar el plan.')
         .then(function () { window.scrollTo(0, 0); });
     }
     else if (act === 'anular-plan') run(function () { return api('DELETE', '/api/plan-request'); }, 'Petición anulada.');
@@ -1731,14 +1731,14 @@
       return api('POST', '/api/activate', { token: S.activar }).then(function (a) {
         if (a.ownerId) S.cartera = String(a.ownerId);
         S.activar = ''; history.replaceState(null, '', '/app');
-        setTimeout(function () { toast('Cuenta activada. ¡Bienvenido a KLYP Alquileres!'); }, 300);
+        setTimeout(function () { toast('Cuenta activada. ¡Bienvenido a Kobro!'); }, 300);
         return true;
       });
     }).catch(parar);
   }
   inicio.then(function (seguir) { if (seguir) return load(true); }).catch(function (e) {
     if (e.status === 401) { render(true); return; }
-    view.innerHTML = '<header><h1>KLYP Alquileres</h1></header><p class="err">' + esc(e.message) + '</p><button class="btn" onclick="location.reload()">Probar otra vez</button>';
+    view.innerHTML = '<header><h1>Kobro</h1></header><p class="err">' + esc(e.message) + '</p><button class="btn" onclick="location.reload()">Probar otra vez</button>';
   });
 
   if ('serviceWorker' in navigator) {

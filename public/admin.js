@@ -1,4 +1,4 @@
-/* KLYP Alquileres: panel de administración. */
+/* Kobro: panel de administración. */
 (function () {
   'use strict';
   var D = null, toastT = null;

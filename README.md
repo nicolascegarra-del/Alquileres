@@ -1,4 +1,7 @@
-# KLYP Alquileres
+# Kobro (by KLYP)
+
+> Antes se llamaba «Kobro». El dominio sigue siendo `alquileres.klyp.es` hasta que se decida otro.
+
 
 PWA para que propietarios lleven la cuenta de sus alquileres desde el móvil: pagos, impagos por inmueble, facturas de suministros y contacto de cada inquilino.
 
@@ -344,4 +347,6 @@ Todo está en el volumen `/data`. Programe una copia periódica de ese volumen (
 - Recuperación de clave sin pasar por el administrador (por SMS o correo).
 - Avisos push cuando un pago se retrasa.
 - Envío de las facturas por WhatsApp sin intervención (API de WhatsApp Business de Meta).
+- Dominio propio para Kobro (hoy `alquileres.klyp.es`): cambiar también `PUBLIC_URL` en Coolify.
+- Textos de correo personalizados en `/admin` antes del cambio de nombre: si alguno dice «KLYP Alquileres», cámbielo a mano o pulse «Restaurar el original».
 - Acceso por código SMS en lugar de clave (necesita un proveedor de SMS de pago).

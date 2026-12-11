@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""KLYP Alquileres: servidor web + API. Solo usa la biblioteca estándar de Python.
+"""Kobro: servidor web + API. Solo usa la biblioteca estándar de Python.
 
 Datos en SQLite (DATA_DIR/klyp.db); PDF de las facturas de suministros en DATA_DIR/uploads.
 """
@@ -505,44 +505,44 @@ TEMPLATES = {
         "vars": dict(V_INQ, numero="número de factura", mes="mes facturado", total="total de la factura")},
     "activacion": {
         "name": "Activación de la cuenta al registrarse", "channel": "Correo de la app",
-        "subject": "Active su cuenta de KLYP Alquileres",
-        "body": "Hola {nombre},\n\nGracias por crear su cuenta en KLYP Alquileres. Para activarla, pulse este enlace:\n\n{enlace}\n\n"
+        "subject": "Active su cuenta de Kobro",
+        "body": "Hola {nombre},\n\nGracias por crear su cuenta en Kobro. Para activarla, pulse este enlace:\n\n{enlace}\n\n"
                 "El enlace vale 48 horas. Si no ha sido usted quien ha creado la cuenta, no haga nada: sin activarla no se puede usar.\n\n"
-                "Un saludo,\nKLYP Alquileres",
+                "Un saludo,\nKobro",
         "vars": {"nombre": "nombre de pila", "enlace": "enlace para activar la cuenta"}},
     "alta_admin": {
         "name": "Cuenta creada por el superadmin", "channel": "Correo de la app",
-        "subject": "Su cuenta de KLYP Alquileres",
-        "body": "Hola {nombre},\n\nLe hemos creado una cuenta en KLYP Alquileres para llevar sus alquileres. "
-                "Pulse este enlace para crear su contraseña y entrar:\n\n{enlace}\n\nEl enlace vale 7 días.\n\nUn saludo,\nKLYP Alquileres",
+        "subject": "Su cuenta de Kobro",
+        "body": "Hola {nombre},\n\nLe hemos creado una cuenta en Kobro para llevar sus alquileres. "
+                "Pulse este enlace para crear su contraseña y entrar:\n\n{enlace}\n\nEl enlace vale 7 días.\n\nUn saludo,\nKobro",
         "vars": {"nombre": "nombre de pila", "enlace": "enlace para crear la contraseña"}},
     "invitacion_nueva": {
         "name": "Invitación a una persona sin cuenta", "channel": "Correo de la app",
-        "subject": "{propietario} le invita a KLYP Alquileres",
-        "body": "Hola {nombre},\n\n{propietario} le ha dado acceso a sus alquileres en KLYP Alquileres.\n\n"
-                "Pulse este enlace para crear su contraseña y entrar:\n\n{enlace}\n\nEl enlace vale 7 días.\n\nUn saludo,\nKLYP Alquileres",
+        "subject": "{propietario} le invita a Kobro",
+        "body": "Hola {nombre},\n\n{propietario} le ha dado acceso a sus alquileres en Kobro.\n\n"
+                "Pulse este enlace para crear su contraseña y entrar:\n\n{enlace}\n\nEl enlace vale 7 días.\n\nUn saludo,\nKobro",
         "vars": {"nombre": "nombre de pila de la persona invitada", "propietario": "quien invita", "enlace": "enlace de la invitación"}},
     "invitacion_existente": {
         "name": "Invitación a una persona que ya tiene cuenta", "channel": "Correo de la app",
-        "subject": "{propietario} le invita a KLYP Alquileres",
-        "body": "Hola {nombre},\n\n{propietario} le ha dado acceso a sus alquileres en KLYP Alquileres.\n\n"
-                "Pulse este enlace y entre con su clave de siempre para aceptarlo:\n\n{enlace}\n\nEl enlace vale 7 días.\n\nUn saludo,\nKLYP Alquileres",
+        "subject": "{propietario} le invita a Kobro",
+        "body": "Hola {nombre},\n\n{propietario} le ha dado acceso a sus alquileres en Kobro.\n\n"
+                "Pulse este enlace y entre con su clave de siempre para aceptarlo:\n\n{enlace}\n\nEl enlace vale 7 días.\n\nUn saludo,\nKobro",
         "vars": {"nombre": "nombre de pila de la persona invitada", "propietario": "quien invita", "enlace": "enlace de la invitación"}},
     "plantilla_excel": {
         "name": "Plantilla de Excel para quien deja su correo en la web", "channel": "Correo de la app (con el Excel adjunto)",
         "subject": "Su plantilla para controlar los alquileres",
-        "body": "Hola,\n\nGracias por descargar la plantilla de KLYP Alquileres. La tiene adjunta en este correo.\n\n"
+        "body": "Hola,\n\nGracias por descargar la plantilla de Kobro. La tiene adjunta en este correo.\n\n"
                 "Dentro encontrará cómo usarla: apunte cada mes lo que cobra de cada inquilino y sus gastos, "
                 "y la hoja «Resumen para la Renta» le hace las cuentas.\n\n"
                 "Si prefiere que todo esto se haga solo desde el móvil (avisos de quién no ha pagado, subida del IPC, "
                 "facturas de luz y agua e informe para la Renta), pruebe gratis la app:\n{enlace_app}\n\n"
-                "Un saludo,\nKLYP Alquileres\n\n--\nRecibe este correo porque lo pidió en nuestra web. "
+                "Un saludo,\nKobro\n\n--\nRecibe este correo porque lo pidió en nuestra web. "
                 "Para no recibir más correos nuestros: {baja}",
         "vars": {"enlace_app": "enlace para crear una cuenta en la app", "baja": "enlace para darse de baja (obligatorio por ley)"}},
     "prueba": {
         "name": "Correo de prueba del SMTP", "channel": "Correo de la app (botón «Enviar prueba» de /admin)",
-        "subject": "Prueba de correo de KLYP Alquileres",
-        "body": "Si lee esto, el envío de correos de KLYP Alquileres funciona.\n\nLas facturas y los avisos se enviarán desde esta dirección.",
+        "subject": "Prueba de correo de Kobro",
+        "body": "Si lee esto, el envío de correos de Kobro funciona.\n\nLas facturas y los avisos se enviarán desde esta dirección.",
         "vars": {}},
 }
 # Las que se rellenan en el móvil (WhatsApp y correo del propio móvil) se mandan a la app.
@@ -581,7 +581,7 @@ def smtp_ready(cfg):
 def send_mail(cfg, to, subject, body, attachment=None, filename="factura.pdf", mime=("application", "pdf"), headers=None):
     """Envía un correo con el SMTP configurado en /admin. Lanza ApiError con un mensaje claro si falla."""
     msg = EmailMessage()
-    msg["From"] = formataddr((cfg["from_name"] or "KLYP Alquileres", cfg["from_addr"]))
+    msg["From"] = formataddr((cfg["from_name"] or "Kobro", cfg["from_addr"]))
     msg["To"] = to
     msg["Subject"] = subject
     msg["Message-ID"] = make_msgid(domain=cfg["from_addr"].split("@")[-1])
@@ -613,7 +613,7 @@ def send_mail(cfg, to, subject, body, attachment=None, filename="factura.pdf", m
         raise ApiError(502, "No se ha podido enviar el correo: " + (str(e) or e.__class__.__name__)[:200])
 
 
-CONSENT_TEXT = ("Acepto recibir por correo electrónico la plantilla y comunicaciones comerciales de KLYP Alquileres "
+CONSENT_TEXT = ("Acepto recibir por correo electrónico la plantilla y comunicaciones comerciales de Kobro by KLYP "
                 "(novedades, consejos y ofertas). Puedo darme de baja cuando quiera.")
 
 # ---------- IPC del INE (para la calculadora pública) ----------
@@ -625,7 +625,7 @@ IPC_TRY = {"at": 0}
 def fetch_ipc():
     """Descarga del INE la variación anual del IPC de los últimos 36 meses y la guarda. Devuelve {"AAAA-MM": %}."""
     url = f"https://servicios.ine.es/wstempus/js/ES/DATOS_SERIE/{INE_IPC_SERIE}?nult=36"
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "KLYP-Alquileres"}), timeout=15) as r:
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Kobro"}), timeout=15) as r:
         data = json.loads(r.read().decode("utf-8"))
     out = {}
     for d in data.get("Data") or []:
@@ -753,7 +753,7 @@ def rent_template_xlsx():
              [("3. Hoja «Resumen para la Renta»: se rellena sola con lo cobrado y los gastos de cada inmueble. "
                "Pásesela a su asesor cuando haga la declaración.", WRAP)],
              [("La primera fila de «Cobros» y las dos de «Gastos» son un ejemplo: bórrelas o escriba encima.", WRAP)], [],
-             [("¿Prefiere que se haga solo? La app KLYP Alquileres le avisa de quién no ha pagado, calcula la subida del IPC, "
+             [("¿Prefiere que se haga solo? La app Kobro le avisa de quién no ha pagado, calcula la subida del IPC, "
                "envía las facturas de luz y agua al inquilino y le prepara el informe para la Renta. Pruébela gratis en "
                + (PUBLIC_URL or "https://alquileres.klyp.es") + "/app?registro", WRAP)]]
     sheets = [("Cómo usarla", _sheet(ayuda, [110], freeze=False)),
@@ -1441,7 +1441,7 @@ def user_json(u):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "KLYP"
+    server_version = "Kobro"
 
     def log_message(self, fmt, *args):
         pass
@@ -1559,7 +1559,7 @@ class Handler(BaseHTTPRequestHandler):
         if not row:
             raise ApiError(401, "Entre con su móvil y su clave.")
         if row["blocked"]:
-            raise ApiError(403, "Esta cuenta está desactivada. Póngase en contacto con KLYP.")
+            raise ApiError(403, "Esta cuenta está desactivada. Póngase en contacto con Kobro.")
         today = date.today().isoformat()
         if row["last_seen"] != today:
             con.execute("UPDATE users SET last_seen=? WHERE id=?", (today, row["id"]))
@@ -1581,7 +1581,7 @@ class Handler(BaseHTTPRequestHandler):
                               (user["id"],)).fetchone()
             if not row:
                 raise ApiError(403, "Su cuenta es de usuario autorizado y ya no tiene acceso a ningún alquiler. "
-                                    "Para llevar alquileres propios hace falta una suscripción: póngase en contacto con KLYP.")
+                                    "Para llevar alquileres propios hace falta una suscripción: póngase en contacto con Kobro.")
             owner_id = row["owner_id"]
         if row:
             role, perms = "helper", member_perms(row)
@@ -1929,7 +1929,7 @@ class Handler(BaseHTTPRequestHandler):
         cfg = smtp_config(con)
         if not smtp_ready(cfg):
             raise ApiError(503, "Ahora mismo no se pueden crear cuentas porque falta configurar el envío de correos. "
-                                "Póngase en contacto con KLYP" + (f": {SUPPORT_CONTACT}." if SUPPORT_CONTACT else "."))
+                                "Póngase en contacto con Kobro" + (f": {SUPPORT_CONTACT}." if SUPPORT_CONTACT else "."))
         olds = con.execute("SELECT * FROM users WHERE phone=? OR email=?", (phone, email)).fetchall()
         for o in olds:
             if o["activated_at"]:
@@ -1964,7 +1964,7 @@ class Handler(BaseHTTPRequestHandler):
         if row["expires_at"] < time.time():
             raise ApiError(400, "Ese enlace de activación ha caducado. Entre con su correo y su clave y pida otro.")
         if row["blocked"]:
-            raise ApiError(403, "Esta cuenta está desactivada. Póngase en contacto con KLYP.")
+            raise ApiError(403, "Esta cuenta está desactivada. Póngase en contacto con Kobro.")
         if row["must_set_pin"]:
             # Cuenta creada por el administrador: aquí se elige la contraseña.
             if data.get("check"):
@@ -2006,7 +2006,7 @@ class Handler(BaseHTTPRequestHandler):
         note_fail(key)
         cfg = smtp_config(con)
         if not smtp_ready(cfg):
-            raise ApiError(503, "Ahora mismo no se pueden enviar correos. Póngase en contacto con KLYP.")
+            raise ApiError(503, "Ahora mismo no se pueden enviar correos. Póngase en contacto con Kobro.")
         user = self.find_user(con, ident)
         # La respuesta es la misma exista o no la cuenta, para no revelar quién está registrado.
         if user and not user["activated_at"] and user["email"]:
@@ -2031,7 +2031,7 @@ class Handler(BaseHTTPRequestHandler):
             note_fail(ident)
             raise ApiError(401, "El correo, el móvil o la clave no son correctos.")
         if user["blocked"]:
-            raise ApiError(403, "Esta cuenta está desactivada. Póngase en contacto con KLYP.")
+            raise ApiError(403, "Esta cuenta está desactivada. Póngase en contacto con Kobro.")
         if not user["activated_at"]:
             raise ApiError(403, f"Todavía no ha activado su cuenta. Pulse el enlace del correo que le enviamos a {user['email']}.",
                            code="inactive")
@@ -2062,7 +2062,7 @@ class Handler(BaseHTTPRequestHandler):
             note_fail(key)
             raise ApiError(400, "El correo, el móvil o el código no son correctos, o el código ha caducado.")
         if row["blocked"]:
-            raise ApiError(403, "Esta cuenta está desactivada. Póngase en contacto con KLYP.")
+            raise ApiError(403, "Esta cuenta está desactivada. Póngase en contacto con Kobro.")
         valid_pin(pin)
         with FAILS_LOCK:
             FAILS.pop(key, None)
@@ -2663,7 +2663,7 @@ class Handler(BaseHTTPRequestHandler):
                    f"El plan {plan['name']} permite {n} {'persona' if n == 1 else 'personas'} que le ayuden.")
             raise ApiError(403, msg + " Para añadir más, mejore su plan.", "plan:ayudantes")
         if not smtp_ready(smtp_config(con)):
-            raise ApiError(503, "Ahora mismo no se pueden enviar correos. Póngase en contacto con KLYP.")
+            raise ApiError(503, "Ahora mismo no se pueden enviar correos. Póngase en contacto con Kobro.")
         code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(8))
         con.execute("INSERT INTO invites(code, owner_id, name, role, perms2, created_at, email) VALUES(?,?,?,?,?,?,?)",
                     (code, owner_id, name, "custom", json.dumps(perms), date.today().isoformat(), email))
@@ -2673,7 +2673,7 @@ class Handler(BaseHTTPRequestHandler):
         """Genera un enlace nuevo (el anterior deja de valer) y lo envía por correo."""
         cfg = smtp_config(con)
         if not smtp_ready(cfg):
-            raise ApiError(503, "Ahora mismo no se pueden enviar correos. Póngase en contacto con KLYP.")
+            raise ApiError(503, "Ahora mismo no se pueden enviar correos. Póngase en contacto con Kobro.")
         owner = con.execute("SELECT name FROM users WHERE id=?", (owner_id,)).fetchone()
         token = secrets.token_urlsafe(32)
         exists = con.execute("SELECT 1 FROM users WHERE email=? OR phone=?", (email, email)).fetchone()
@@ -2710,7 +2710,7 @@ class Handler(BaseHTTPRequestHandler):
             if not check_pin(pin, user["pass_hash"]):
                 raise ApiError(401, "La clave no es correcta.")
             if user["blocked"]:
-                raise ApiError(403, "Esta cuenta está desactivada. Póngase en contacto con KLYP.")
+                raise ApiError(403, "Esta cuenta está desactivada. Póngase en contacto con Kobro.")
             con.execute("UPDATE users SET activated_at=COALESCE(activated_at, ?), must_set_pin=0 WHERE id=?", (today, user["id"]))
             uid = user["id"]
         else:
@@ -3129,7 +3129,7 @@ class Handler(BaseHTTPRequestHandler):
         base = PUBLIC_URL or "https://alquileres.klyp.es"
         baja = f"{base}/baja?t={token}"
         subject, body = render(con, "plantilla_excel", {"enlace_app": f"{base}/app?registro", "baja": baja})
-        send_mail(cfg, email, subject, body, rent_template_xlsx(), "Plantilla alquileres KLYP.xlsx",
+        send_mail(cfg, email, subject, body, rent_template_xlsx(), "Plantilla alquileres Kobro.xlsx",
                   ("application", "vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
                   {"List-Unsubscribe": f"<{baja}>"})
         con.execute("UPDATE leads SET sent_count=sent_count+1, last_sent_at=? WHERE email=?", (now, email))
@@ -3155,11 +3155,11 @@ class Handler(BaseHTTPRequestHandler):
     def simple_page(self, title, body):
         doc = f"""<!doctype html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>{title} · KLYP Alquileres</title><meta name="theme-color" content="#2a3f9d"><meta name="robots" content="noindex">
+<title>{title} · Kobro</title><meta name="theme-color" content="#2a3f9d"><meta name="robots" content="noindex">
 <link rel="icon" href="/icons/icon-192.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
 <link rel="stylesheet" href="/styles.css"></head><body>
-<div class="wide legal"><div class="topbar"><a class="brand" href="/">KLYP Alquileres</a></div>
+<div class="wide legal"><div class="topbar"><a class="brand" href="/"><span class="kb"><b>Kobro</b><small>by KLYP</small></span></a></div>
 <article class="card">{body}</article></div></body></html>"""
         self.send_bytes(200, doc.encode("utf-8"), "text/html; charset=utf-8", [("Cache-Control", "no-store")])
 
@@ -3180,12 +3180,12 @@ class Handler(BaseHTTPRequestHandler):
                   f"<p>Si no puede entrar en la app, escriba a {mail} desde el correo de su cuenta y la borraremos en un plazo máximo de 30 días.</p>")
         if path == "/borrar-cuenta":
             title = "Borrar mi cuenta"
-            body = (f"<h1>Borrar mi cuenta de KLYP Alquileres</h1>{borrar}"
+            body = (f"<h1>Borrar mi cuenta de Kobro</h1>{borrar}"
                     '<a class="btn primary" href="/app?borrar" style="max-width:340px">Entrar para borrar mi cuenta</a>')
         else:
             title = "Política de privacidad"
             body = f"""<h1>Política de privacidad</h1>
-<p class="muted">KLYP Alquileres · Última actualización: diciembre de 2026</p>
+<p class="muted">Kobro · Última actualización: diciembre de 2026</p>
 <h2>Quién es el responsable</h2>
 <p>{owner}, NIF {nif}, con domicilio en {addr}. Contacto: {mail}.</p>
 <h2>Qué datos guardamos y para qué</h2>
@@ -3204,7 +3204,7 @@ class Handler(BaseHTTPRequestHandler):
 </ul>
 <p>No vendemos ni cedemos sus datos a nadie más.</p>
 <h2>Si nos deja su correo en la web</h2>
-<p>Si pide la plantilla de Excel, guardamos su correo, la fecha y la dirección IP desde la que dio su consentimiento, para enviarle la plantilla y, como aceptó, novedades, consejos y ofertas de KLYP Alquileres. La base legal es su consentimiento. Puede darse de baja en cualquier momento con el enlace que va al final de cada correo o escribiendo a {mail}; entonces dejamos de escribirle.</p>
+<p>Si pide la plantilla de Excel, guardamos su correo, la fecha y la dirección IP desde la que dio su consentimiento, para enviarle la plantilla y, como aceptó, novedades, consejos y ofertas de Kobro. La base legal es su consentimiento. Puede darse de baja en cualquier momento con el enlace que va al final de cada correo o escribiendo a {mail}; entonces dejamos de escribirle.</p>
 <h2>Cuánto tiempo se guardan</h2>
 <p>Mientras tenga la cuenta. Si la borra, se borra todo al momento. Recuerde que la ley le obliga a conservar las facturas que emita durante varios años: descárguelas antes de borrar la cuenta.</p>
 <h2>Sus derechos</h2>
@@ -3213,11 +3213,11 @@ class Handler(BaseHTTPRequestHandler):
 {borrar}"""
         doc = f"""<!doctype html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>{title} · KLYP Alquileres</title><meta name="theme-color" content="#2a3f9d">
+<title>{title} · Kobro</title><meta name="theme-color" content="#2a3f9d">
 <link rel="icon" href="/icons/icon-192.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
 <link rel="stylesheet" href="/styles.css"></head><body>
-<div class="wide legal"><div class="topbar"><a class="brand" href="/">KLYP Alquileres</a><a class="btn mini" href="/app">Entrar</a></div>
+<div class="wide legal"><div class="topbar"><a class="brand" href="/"><span class="kb"><b>Kobro</b><small>by KLYP</small></span></a><a class="btn mini" href="/app">Entrar</a></div>
 <article class="card">{body}</article>
 <p class="muted"><a href="/privacidad">Política de privacidad</a> · <a href="/borrar-cuenta">Borrar mi cuenta</a></p></div></body></html>"""
         self.send_bytes(200, doc.encode("utf-8"), "text/html; charset=utf-8", [("Cache-Control", "no-cache")])
@@ -3253,7 +3253,7 @@ if __name__ == "__main__":
     threading.Thread(target=scheduler, daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     server.daemon_threads = True
-    print(f"KLYP Alquileres en el puerto {PORT} (datos en {DATA_DIR})", flush=True)
+    print(f"Kobro en el puerto {PORT} (datos en {DATA_DIR})", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

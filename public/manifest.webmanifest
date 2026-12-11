@@ -1,7 +1,7 @@
 {
   "id": "/app",
-  "name": "KLYP Alquileres",
-  "short_name": "Alquileres",
+  "name": "Kobro by KLYP",
+  "short_name": "Kobro",
   "description": "Lleve la cuenta de sus alquileres, pagos, retrasos y facturas de suministros desde el móvil.",
   "lang": "es",
   "dir": "ltr",
